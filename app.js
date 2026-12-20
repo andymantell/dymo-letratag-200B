@@ -39,10 +39,21 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     // measure text at supersampled resolution; both blocks share one size
     const meas = document.createElement('canvas').getContext('2d');
     meas.font = fontString(100);
-    const m = meas.measureText('ÁHgjy|');
-    const ratio = (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / 100 || 1.2;
+    try { meas.letterSpacing = '0px'; } catch {}
+    // Fit the ink of the text actually typed, so capitals with no descenders fill the height.
+    let inkAsc = 0, inkDesc = 0;
+    for (const l of blocks.flat()) {
+      if (!l.trim()) continue;
+      const mm = meas.measureText(l);
+      inkAsc = Math.max(inkAsc, mm.actualBoundingBoxAscent);
+      inkDesc = Math.max(inkDesc, mm.actualBoundingBoxDescent);
+    }
+    if (inkAsc + inkDesc <= 0) { const mm = meas.measureText('Hg'); inkAsc = mm.actualBoundingBoxAscent; inkDesc = mm.actualBoundingBoxDescent; }
+    const m = { actualBoundingBoxAscent: inkAsc };
+    const ratio = (inkAsc + inkDesc) / 100 || 1.2;
     const lineBox = (H * SS) / n;
-    const fontPx = Math.max(4, (lineBox / ratio) * (state.size / 100));
+    // leave one dot between lines
+    const fontPx = Math.max(4, ((H * SS - (n - 1) * SS) / n / ratio) * (state.size / 100));
     meas.font = fontString(fontPx);
     try { meas.letterSpacing = `${state.spacing * SS}px`; } catch {}
     const parts = blocks.map((lines) => {
