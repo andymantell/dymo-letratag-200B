@@ -746,6 +746,10 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- boot ----------
   setupUpdates();
   setupInstall();
+
+  // once the full header has scrolled away, show the compact "Label studio" bar above the sticky preview
+  new IntersectionObserver(([e]) => document.body.classList.toggle('scrolled', !e.isIntersecting))
+    .observe(document.querySelector('header'));
   syncLabelUI(); renderEditor(); renderSaved(); checkSupport();
   draw();
   importFromHash();
