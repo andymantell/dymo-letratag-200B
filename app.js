@@ -604,7 +604,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   function status(msg, bad) { $('status').textContent = msg; $('status').style.color = bad ? '#ffb4ab' : ''; }
   function setConnected(on) {
     $('dot').classList.toggle('on', on);
-    $('connectText').textContent = on ? (device?.name || 'Connected') : 'Connect printer';
+    const label = on ? `Connected to ${device?.name || 'printer'}. Tap to disconnect.` : 'Connect printer';
+    $('connect').setAttribute('aria-label', label); $('connect').title = label;
   }
 
   function checkSupport() {
@@ -754,9 +755,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   setupUpdates();
   setupInstall();
 
-  // once the full header has scrolled away, show the compact "Label studio" bar above the sticky preview
-  new IntersectionObserver(([e]) => document.body.classList.toggle('scrolled', !e.isIntersecting))
-    .observe(document.querySelector('header'));
+  $('infoBtn').addEventListener('click', () => {
+    const open = $('about').hidden;
+    $('about').hidden = !open;
+    $('infoBtn').setAttribute('aria-expanded', String(open));
+  });
   syncLabelUI(); renderEditor(); renderSaved(); checkSupport();
   draw();
   importFromHash();
