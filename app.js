@@ -58,7 +58,13 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const selected = () => label.parts.find((p) => p.id === selectedId) || null;
 
   // ---------- rendering ----------
-  const fontString = (p, px) => `${p.italic ? 'italic ' : ''}${p.bold ? '700' : '400'} ${px}px "${p.font}", sans-serif`;
+  // Emoji fall back to Noto Emoji, a black-and-white outline emoji font, because colour emoji turn into blobs at 1 bit.
+  const fontString = (p, px) => `${p.italic ? 'italic ' : ''}${p.bold ? '700' : '400'} ${px}px "${p.font}", "Noto Emoji", sans-serif`;
+  // Ask for the text style of each emoji (VS15) so the browser doesn't pick the colour emoji font instead.
+  // Whole emoji (skin tones, families, flags) are kept together so they still join up.
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const monoEmoji = (t) => [...graphemes.segment(t)]
+    .map(({ segment: g }) => (/\p{Extended_Pictographic}|\u20E3/u.test(g) ? g.replace(/\uFE0F/g, '') + '\uFE0E' : g)).join('');
   const lum = (d, i) => (d[i + 3] < 128 ? 255 : 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
 
   const images = new Map(); // src -> HTMLImageElement (loaded)
@@ -75,16 +81,17 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   const pendingFonts = new Set();
   function ensureFont(p) {
-    const f = fontString(p, 40);
-    if (document.fonts.check(f) || pendingFonts.has(f)) return;
-    pendingFonts.add(f);
-    document.fonts.load(f).then(redraw, () => {});
+    const f = fontString(p, 40), t = p.text || ' ';
+    // Google Fonts splits Noto Emoji into many small files, so load the ones this text needs.
+    if (document.fonts.check(f, t) || pendingFonts.has(f + t)) return;
+    pendingFonts.add(f + t);
+    document.fonts.load(f, t).then(redraw, () => {});
   }
 
   // Returns { w, bits } where bits is a Uint8Array of w * H (1 = black), drawn in rows 0..H-1.
   function renderText(p, cut) {
     ensureFont(p);
-    const lines = (p.text || '').replace(/\s+$/, '').split('\n').slice(0, 3);
+    const lines = monoEmoji(p.text || '').replace(/\s+$/, '').split('\n').slice(0, 3);
     if (!lines.some((l) => l.trim())) return { w: 0, bits: new Uint8Array(0) };
     const n = lines.length;
     const meas = document.createElement('canvas').getContext('2d');
@@ -169,7 +176,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // Cache part renders so dragging and typing stay quick.
   const cache = new Map();
   function renderPart(p, cut) {
-    const key = JSON.stringify({ ...p, id: 0, cut, XR, ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40)) });
+    const key = JSON.stringify({ ...p, id: 0, cut, XR, ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40), p.text || ' ') });
     const hit = cache.get(p.id);
     if (hit && hit.key === key) return hit.r;
     // inverted parts shrink a little so the block keeps a 2-dot border above and below
