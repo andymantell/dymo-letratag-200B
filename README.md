@@ -13,6 +13,7 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 - Saved labels for quick reprints
 - Multiple copies
 - Works offline once installed
+- Opens labels from a link, so a Claude chat can draw a label and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md)
 
 ## Requirements
 
