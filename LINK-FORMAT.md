@@ -40,6 +40,7 @@ Opening a link replaces the current label. Nothing prints until you press **Prin
 | `italic` | true or false | false |
 | `size` | Size as a percentage of the full height, 40 to 100 | 100 |
 | `spacing` | Letter spacing in dots, -2 to 8 | 0 |
+| `invert` | true for this part only in white on black | false |
 
 **Picture part.** Give exactly one of `svgz` (gzipped then base64url), `svg64` (base64url), `svg` (the SVG text) or `png` (base64url).
 
@@ -47,6 +48,7 @@ Opening a link replaces the current label. Nothing prints until you press **Prin
 |---|---|---|
 | `size` | Height as a percentage of the full height, 40 to 100 | 100 |
 | `dither` | true for photos | false |
+| `invert` | true for this part only in white on black | false |
 
 **Whole label**
 
