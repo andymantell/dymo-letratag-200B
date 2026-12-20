@@ -14,13 +14,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   ];
 
   const defaults = { text: 'Spare keys', font: 'Inter', align: 'center', bold: true, italic: false, size: 100, spacing: 0, pad: 4, fixed: 0, threshold: 50, invert: false, frame: false, dither: false, img: null };
-  const settingsDefaults = { skipTop: true };
-
+  
   const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
   let state = load('lt.current', defaults);
-  let settings = load('lt.settings', settingsDefaults);
   let saved = (() => { try { return JSON.parse(localStorage.getItem('lt.saved') || '[]'); } catch { return []; } })();
   let image = null; // HTMLImageElement
   let lastBitmap = null; // { bits, width }
@@ -31,8 +29,9 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   function renderBitmap() {
-    const top = settings.skipTop ? 1 : 0;
-    const H = settings.skipTop ? HEAD_ROWS - 2 : HEAD_ROWS;
+    // Rows 0 and 31 of the 32-dot head never print (confirmed on a real 200B), so draw in rows 1-30.
+    const top = 1;
+    const H = HEAD_ROWS - 2;
     const lines = state.text.replace(/\s+$/, '').split('\n').slice(0, 3);
     const n = Math.max(1, lines.length);
     const anyText = lines.some((l) => l.trim());
@@ -175,7 +174,6 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('sizeV').textContent = `${state.size}%`;
     $('spacingV').textContent = `${state.spacing}`;
     $('thresholdV').textContent = `${state.threshold}%`;
-    $('skipTop').checked = settings.skipTop;
   }
 
   $('text').addEventListener('input', (e) => { state.text = e.target.value; commit(); });
@@ -192,7 +190,6 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const v = parseFloat(e.target.value); state[k] = Number.isFinite(v) ? v : defaults[k]; syncUI(); commit();
   });
   for (const k of ['invert', 'frame', 'dither']) $(k).addEventListener('change', (e) => { state[k] = e.target.checked; commit(); });
-  for (const k of ['skipTop']) $(k).addEventListener('change', (e) => { settings[k] = e.target.checked; store('lt.settings', settings); redraw(); });
 
   function setImage(src) {
     if (!src) { image = null; state.img = null; commit(); return; }
@@ -380,7 +377,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       const reply = new Promise((r) => { waiter = r; setTimeout(() => { if (waiter === r) { waiter = null; r(null); } }, 20000); });
       await sendJob(body);
       const code = await reply;
-      if (code === null) status('Sent, but the printer didn’t confirm. Check the label, and the Bluetooth log in Printer settings.');
+      if (code === null) status('Sent, but the printer didn’t confirm. Check the label, and the Bluetooth log under Printer.');
       else status(`${STATUS_TEXT[code] || `Printer replied with code ${code}`}.`, ![0, 1, 3].includes(code));
     } catch (err) {
       status(`Print failed: ${err.message}`, true); log(`Error: ${err.message}`);

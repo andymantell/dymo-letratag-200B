@@ -1,5 +1,5 @@
 // Offline support: app files are cached on install; fonts are cached as they load.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const APP = ['./', './index.html', './app.js', './protocol.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -27,9 +27,9 @@ The printer's Bluetooth LE protocol is reverse engineered. This app follows the 
 
 Where the two sources disagree, the app follows thermal-label (`ESC D 0x81`, ending with `ESC p`), which prints correctly on a real 200B. Packets are 240 bytes. The spec allows 500, but Android Chrome silently drops writes that large and the print hangs.
 
-Each column is printed twice (2× horizontal stretch), which gives correct proportions. **Printer settings** has one untested option: using the top and bottom dot rows.
+Each column is printed twice (2× horizontal stretch), which gives correct proportions. The head has 32 dots, but the top and bottom rows never print, so labels use the middle 30 rows, about 3.75 mm.
 
-The Bluetooth log under Printer settings shows every byte that is sent and received.
+The Bluetooth log under Printer shows every byte that is sent and received.
 
 ## Development
 
