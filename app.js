@@ -363,7 +363,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
   let goodChunk = null;
   async function sendJob(body) {
     const header = buildHeader(body.length);
-    const sizes = settings.chunk === 'auto' ? [goodChunk || 500, 240, 180, 100, 19].filter((v, i, a) => a.indexOf(v) === i) : [Number(settings.chunk)];
+    // Oversized writes can be dropped silently on Android, so Auto starts at 240 (confirmed on a real 200B).
+    const sizes = settings.chunk === 'auto' ? [goodChunk || 240, 180, 100, 19].filter((v, i, a) => a.indexOf(v) === i) : [Number(settings.chunk)];
     log(`→ header ${hex(header)} (body ${body.length} bytes)`);
     await write(header);
     await sleep(30);

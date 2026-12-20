@@ -29,7 +29,7 @@ The two sources disagree on some details, so **Printer settings** in the app has
 
 - **Protocol variant.** A sends `ESC D 0x81` and ends with `ESC p`. B sends `ESC D 0x01` and ends with `ESC E`.
 - **Horizontal stretch.** Each column is repeated, because a 1× label reportedly prints too narrow.
-- **Packet size.** Auto starts at 500 bytes and steps down if the browser refuses a write.
+- **Packet size.** Auto uses 240 bytes, which works on a real 200B from Android Chrome. 500-byte packets are dropped silently and the print hangs.
 - **Rotate 180°.** Use it if text comes out upside down.
 
 The Bluetooth log under Printer settings shows every byte that is sent and received.
