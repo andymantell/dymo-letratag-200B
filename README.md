@@ -12,7 +12,7 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 - A dot-for-dot preview of exactly what goes to the print head
 - Whole-label options: spacing, end margins, fixed length, darkness, white on black, border
 - Saved labels, **Copy link** to share an exact label, and multiple copies
-- Installs to the home screen, works offline, and shows an **Update** button when a new version is deployed. Your label is kept across the update.
+- Offers an **Install** banner in Chrome ("Not now" is remembered). Installs to the home screen, works offline, and shows an **Update** button when a new version is deployed. Your label is kept across the update.
 - Opens labels from a link, so a Claude chat can design one and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md).
 
 ## Requirements
