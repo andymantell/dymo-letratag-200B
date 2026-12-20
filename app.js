@@ -5,7 +5,12 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const DOTS_PER_MM = 8;   // ~203 dpi head; length shown is an estimate
   const SS = 4;            // supersampling for text
   const SCALE = 4;         // preview zoom
-  const STRETCH = 2;       // each column is printed twice; 1x prints too narrow (confirmed on a real 200B)
+  // The printer steps the tape in half-dot increments: a label sent with one column per dot
+  // prints half as long (confirmed on a real 200B). Normal mode sends each column twice;
+  // fine detail (XR = 2) renders twice as many columns instead.
+  let XR = (() => { try { return localStorage.getItem('lt.fine') === '1' ? 2 : 1; } catch { return 1; } })();
+  const stretch = () => 2 / XR;
+  const colsPerMm = () => DOTS_PER_MM * XR;
   // Rows 0 and 31 of the 32-dot head never print (confirmed on a real 200B), so draw in rows 1-30.
   const TOP = 1, H = HEAD_ROWS - 2;
 
@@ -98,17 +103,18 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     meas.font = fontString(p, fontPx);
     try { meas.letterSpacing = `${p.spacing * SS}px`; } catch {}
     const widths = lines.map((l) => (l ? meas.measureText(l).width : 0));
-    const w = Math.max(1, Math.ceil(Math.max(...widths) / SS));
+    const wDots = Math.max(1, Math.ceil(Math.max(...widths) / SS));
+    const w = wDots * XR; // columns
 
     const big = document.createElement('canvas');
-    big.width = w * SS; big.height = H * SS;
+    big.width = wDots * SS; big.height = H * SS;
     const g = big.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, big.width, big.height);
     g.fillStyle = '#000'; g.font = fontString(p, fontPx); g.textBaseline = 'alphabetic';
     try { g.letterSpacing = `${p.spacing * SS}px`; } catch {}
     lines.forEach((l, i) => {
       const baseline = i * lineBox + (lineBox - ratio * fontPx) / 2 + (asc / 100) * fontPx;
-      g.fillText(l, (w * SS - widths[i]) / 2, baseline);
+      g.fillText(l, (wDots * SS - widths[i]) / 2, baseline);
     });
     const small = document.createElement('canvas');
     small.width = w; small.height = H;
@@ -123,9 +129,9 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   function renderImage(p, cut) {
     const im = getImage(p.src);
-    if (!im) return { w: p.src ? 30 : 0, bits: new Uint8Array(p.src ? 30 * H : 0) };
+    if (!im) return { w: p.src ? 30 * XR : 0, bits: new Uint8Array(p.src ? 30 * XR * H : 0) };
     const h = Math.max(4, Math.round(H * (p.size / 100)));
-    const w = Math.max(1, Math.round((im.naturalWidth / im.naturalHeight) * h));
+    const w = Math.max(1, Math.round((im.naturalWidth / im.naturalHeight) * h * XR));
     const y0 = Math.floor((H - h) / 2);
     const c = document.createElement('canvas'); c.width = w; c.height = H;
     const g = c.getContext('2d', { willReadFrequently: true });
@@ -155,15 +161,15 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // White on black for one part: a solid block with a little margin either side.
   const INVERT_PAD = 6; // dots, about 0.75 mm
   function invertBox({ w, bits }) {
-    const W = w + INVERT_PAD * 2, out = new Uint8Array(W * H).fill(1);
-    for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (bits[y * w + x]) out[y * W + x + INVERT_PAD] = 0;
+    const P = INVERT_PAD * XR, W = w + P * 2, out = new Uint8Array(W * H).fill(1);
+    for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (bits[y * w + x]) out[y * W + x + P] = 0;
     return { w: W, bits: out };
   }
 
   // Cache part renders so dragging and typing stay quick.
   const cache = new Map();
   function renderPart(p, cut) {
-    const key = JSON.stringify({ ...p, id: 0, cut, ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40)) });
+    const key = JSON.stringify({ ...p, id: 0, cut, XR, ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40)) });
     const hit = cache.get(p.id);
     if (hit && hit.key === key) return hit.r;
     // inverted parts shrink a little so the block keeps a 2-dot border above and below
@@ -178,10 +184,10 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const cut = 255 * (1 - label.threshold / 100);
     const rendered = label.parts.map((p) => ({ p, r: renderPart(p, cut) }));
     const shown = rendered.filter((q) => q.r.w > 0);
-    const gap = Math.round(label.gap * DOTS_PER_MM);
+    const gap = Math.round(label.gap * colsPerMm());
     const content = shown.reduce((a, q) => a + q.r.w, 0) + gap * Math.max(0, shown.length - 1);
-    const pad = Math.round(label.pad * DOTS_PER_MM);
-    const W = Math.max(pad * 2 + content, Math.round(label.fixed * DOTS_PER_MM), 40);
+    const pad = Math.round(label.pad * colsPerMm());
+    const W = Math.max(pad * 2 + content, Math.round(label.fixed * colsPerMm()), 40 * XR);
     const free = W - pad * 2 - content;
     let x = pad + (label.align === 'center' ? Math.floor(free / 2) : label.align === 'right' ? free : 0);
 
@@ -195,16 +201,16 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     }
     if (label.frame) {
       for (let i = 0; i < W; i++) { bits[TOP * W + i] = 1; bits[(TOP + H - 1) * W + i] = 1; }
-      for (let y = TOP; y < TOP + H; y++) { bits[y * W] = 1; bits[y * W + W - 1] = 1; }
+      for (let y = TOP; y < TOP + H; y++) for (let k = 0; k < XR; k++) { bits[y * W + k] = 1; bits[y * W + W - 1 - k] = 1; }
     }
     if (label.invert) for (let y = TOP; y < TOP + H; y++) for (let i = 0; i < W; i++) bits[y * W + i] ^= 1;
     return { bits, width: W };
   }
 
   function forPrinter({ bits, width }) {
-    const W = width * STRETCH;
+    const k = stretch(), W = width * k;
     const out = new Uint8Array(W * HEAD_ROWS);
-    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < W; x++) out[y * W + x] = bits[y * width + Math.floor(x / STRETCH)];
+    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < W; x++) out[y * W + x] = bits[y * width + Math.floor(x / k)];
     return { bits: out, width: W };
   }
 
@@ -213,13 +219,14 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const bm = renderBitmap();
     lastBitmap = bm;
     const c = $('preview');
-    c.width = bm.width * SCALE; c.height = HEAD_ROWS * SCALE;
-    c.style.width = `${bm.width * SCALE}px`;
+    const cw = SCALE / XR; // preview pixels per column
+    c.width = bm.width * cw; c.height = HEAD_ROWS * SCALE;
+    c.style.width = `${bm.width * cw}px`;
     const g = c.getContext('2d');
     g.fillStyle = '#fbfbf7'; g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = '#111';
     for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < bm.width; x++) {
-      if (bm.bits[y * bm.width + x]) g.fillRect(x * SCALE, y * SCALE, SCALE, SCALE);
+      if (bm.bits[y * bm.width + x]) g.fillRect(x * cw, y * SCALE, cw, SCALE);
     }
     // outline the selected part
     const sel = layout.find((l) => l.id === selectedId);
@@ -228,10 +235,10 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       g.strokeStyle = dragging ? '#ff8a00' : '#f5c400';
       g.lineWidth = Math.max(3, SCALE);
       g.setLineDash(dragging ? [] : [3 * SCALE, 2 * SCALE]);
-      g.strokeRect(sel.x * SCALE - pad / 2, 2, Math.max(sel.w, 4) * SCALE + pad, c.height - 4);
+      g.strokeRect(sel.x * cw - pad / 2, 2, Math.max(sel.w, 4 * XR) * cw + pad, c.height - 4);
     }
-    $('len').textContent = Math.round(bm.width / DOTS_PER_MM);
-    $('dots').textContent = bm.width * STRETCH;
+    $('len').textContent = Math.round(bm.width / colsPerMm());
+    $('dots').textContent = bm.width * stretch();
     renderChips();
   }
 
@@ -674,6 +681,14 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   $('connect').addEventListener('click', () => { if (device?.gatt?.connected) { device.gatt.disconnect(); } else connect(); });
   $('print').addEventListener('click', print);
+
+  // ---------- fine detail ----------
+  $('fine').checked = XR === 2;
+  $('fine').addEventListener('change', (e) => {
+    XR = e.target.checked ? 2 : 1;
+    try { localStorage.setItem('lt.fine', XR === 2 ? '1' : '0'); } catch {}
+    cache.clear(); redraw();
+  });
 
   // ---------- updates ----------
   // A newer deploy installs a waiting service worker; offer a button that switches to it.
