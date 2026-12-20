@@ -1,0 +1,49 @@
+# Label studio for the LetraTag 200B
+
+> A web app that designs and prints labels on a DYMO LetraTag 200B (12 mm tape, Bluetooth). An AI agent can design a label and hand the person a link that opens it in the app, ready to print. The person checks the dot-for-dot preview and presses Print. The agent doesn't need to print or touch Bluetooth.
+
+App: https://andymantell.github.io/dymo-letratag-200B/
+
+## How an agent makes a label
+
+A label is a row of parts, in any number and order. Each part is either text or a picture. Put the label in the URL fragment as JSON:
+
+    https://andymantell.github.io/dymo-letratag-200B/#labelz=<base64url(gzip(JSON))>
+
+Python that builds the link (the shortest and safest form):
+
+```python
+import base64, gzip, json
+def b64(b): return base64.urlsafe_b64encode(b).decode().rstrip("=")
+def svgz(svg): return b64(gzip.compress(svg.encode()))
+
+label = {
+    "parts": [
+        {"text": "Spare keys", "font": "Oswald"},
+        {"svgz": svgz('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30"><circle cx="15" cy="15" r="12" fill="#000"/></svg>')},
+    ],
+    "border": False,
+}
+print("https://andymantell.github.io/dymo-letratag-200B/#labelz=" + b64(gzip.compress(json.dumps(label).encode())))
+```
+
+If you can't run code, use `#label=` followed by the JSON percent-encoded, for example:
+
+    https://andymantell.github.io/dymo-letratag-200B/#label=%7B%22parts%22%3A%5B%7B%22text%22%3A%22Spare%20keys%22%7D%5D%7D
+
+## JSON fields
+
+- Text part: `{"text": "Hello\nworld"}`. Up to 3 lines, sized automatically to fill the tape height. Emoji work and print as black outlines. Options: `font` (Inter, Hanken Grotesk, Roboto Condensed, Oswald, Archivo Black, Silkscreen, Space Mono, Libre Baskerville, Pacifico, Caveat), `bold`, `italic`, `size` (40-100, % of height, default 100), `spacing` (letter spacing), `invert` (white on black for this part).
+- Picture part: one of `svgz` (gzip + base64url SVG), `svg64` (base64url SVG), `svg` (raw SVG text) or `png` (base64url PNG). Options: `size` (40-100), `dither` (true for photos), `invert`.
+- Whole label: `align` (left, center, right), `gap` (dots between parts), `pad` (dots at each end), `fixed` (fixed length in mm, 0 = fit), `invert` (whole label white on black; combines with each part's invert), `border`, `copies`.
+
+## Drawing pictures
+
+- SVG with `viewBox="0 0 W 30"`. 1 unit = 1 printer dot. The printable height is 30 dots (about 4 mm); 8 units is about 1 mm of tape.
+- Black (#000) only on a transparent background: no greys, gradients or opacity. Strokes and details at least 2 units, or they vanish.
+- Bold, simple silhouettes work best. Put words in text parts, not in the SVG.
+
+## Reference
+
+- [Full link format](https://andymantell.github.io/dymo-letratag-200B/LINK-FORMAT.md)
+- [Source code](https://github.com/andymantell/dymo-letratag-200B)
