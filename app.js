@@ -18,8 +18,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- model ----------
   // A label is a row of parts (text or picture) plus whole-label options.
   let nextId = 1;
-  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, ...o });
-  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, ...o });
+  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, ...o });
+  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, ...o });
   const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false };
   const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
@@ -152,13 +152,24 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return { w, bits };
   }
 
+  // White on black for one part: a solid block with a little margin either side.
+  const INVERT_PAD = 6; // dots, about 0.75 mm
+  function invertBox({ w, bits }) {
+    const W = w + INVERT_PAD * 2, out = new Uint8Array(W * H).fill(1);
+    for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (bits[y * w + x]) out[y * W + x + INVERT_PAD] = 0;
+    return { w: W, bits: out };
+  }
+
   // Cache part renders so dragging and typing stay quick.
   const cache = new Map();
   function renderPart(p, cut) {
     const key = JSON.stringify({ ...p, id: 0, cut, ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40)) });
     const hit = cache.get(p.id);
     if (hit && hit.key === key) return hit.r;
-    const r = p.type === 'image' ? renderImage(p, cut) : renderText(p, cut);
+    // inverted parts shrink a little so the block keeps a 2-dot border above and below
+    const q = p.invert ? { ...p, size: p.size * (H - 4) / H } : p;
+    let r = q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
+    if (p.invert && r.w) r = invertBox(r);
     cache.set(p.id, { key, r });
     return r;
   }
@@ -324,6 +335,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
           <div><label for="partSpacing">Letter spacing ${p.spacing}</label><input id="partSpacing" type="range" min="-2" max="8" step="0.5" value="${p.spacing}"></div>
+          <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
         <label style="margin-top:14px">Font</label>
         <div class="fonts">${fontButtons(p)}</div>
@@ -335,6 +347,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
           <label class="check"><input type="checkbox" id="partDither" ${p.dither ? 'checked' : ''}> Dither (for photos)</label>
+          <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
         ${tools}`;
     }
@@ -350,6 +363,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   editor.addEventListener('change', (e) => {
     const p = selected(); if (!p) return;
     if (e.target.id === 'partDither') { p.dither = e.target.checked; commit(); }
+    if (e.target.id === 'partInvert') { p.invert = e.target.checked; commit(); }
   });
   editor.addEventListener('click', (e) => {
     const p = selected(); if (!p) return;
@@ -469,6 +483,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('italic' in o) t.italic = flag(o.italic);
     if ('size' in o) t.size = num(o.size, 40, 100, 100);
     if ('spacing' in o) t.spacing = num(o.spacing, -2, 8, 0);
+    if ('invert' in o) t.invert = flag(o.invert);
     return t;
   }
   async function pictureFrom(o) {
@@ -486,7 +501,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (p && typeof p.text === 'string') l.parts.push(textPart({ ...textOptions(p), text: p.text }));
       else if (p) {
         const src = await pictureFrom(p);
-        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither) }));
+        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert) }));
       }
     }
     return l;
@@ -494,7 +509,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   // Flat keys (older links): picture via svg/svg64/svgz/png, text via before/text.
   async function labelFromFlat(q) {
-    const style = textOptions(q);
+    const { invert: _whole, ...style } = textOptions(q); // flat invert= means the whole label
     const l = { ...labelDefaults, ...labelOptions(q), parts: [] };
     if (q.before) l.parts.push(textPart({ ...style, text: q.before }));
     const src = await pictureFrom(q);
@@ -505,8 +520,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   async function linkForLabel() {
     const j = { parts: label.parts.map((p) => (p.type === 'text'
-      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing }
-      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither })) };
+      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }) }
+      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
     if (label.frame) j.border = true;
     if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;

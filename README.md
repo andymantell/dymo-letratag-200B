@@ -7,7 +7,7 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 ## Features
 
 - Build a label from any number of **text and picture parts**. Tap a part in the preview to edit it, drag it sideways to reorder, or use the part buttons.
-- Each text part has its own font (ten to choose from), bold, italic, size and letter spacing, and is sized to fill the tape height.
+- Each text part has its own font (ten to choose from), bold, italic, size, letter spacing and white-on-black option, and is sized to fill the tape height.
 - Picture parts take uploads or drawings from links, with optional dithering for photos.
 - A dot-for-dot preview of exactly what goes to the print head
 - Whole-label options: spacing, end margins, fixed length, darkness, white on black, border
