@@ -6,6 +6,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const SS = 4;            // supersampling for text
   const SCALE = 4;         // preview zoom
   const STRETCH = 2;       // each column is printed twice; 1x prints too narrow (confirmed on a real 200B)
+  // Rows 0 and 31 of the 32-dot head never print (confirmed on a real 200B), so draw in rows 1-30.
+  const TOP = 1, H = HEAD_ROWS - 2;
 
   const FONTS = [
     ['Inter', 'Inter'], ['Hanken Grotesk', 'Grotesk'], ['Roboto Condensed', 'Condensed'],
@@ -13,158 +15,189 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     ['Space Mono', 'Mono'], ['Libre Baskerville', 'Serif'], ['Pacifico', 'Script'], ['Caveat', 'Hand'],
   ];
 
-  const defaults = { before: '', text: 'Spare keys', font: 'Inter', align: 'center', bold: true, italic: false, size: 100, spacing: 0, pad: 4, fixed: 0, threshold: 50, invert: false, frame: false, dither: false, img: null };
-  
-  const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } };
-  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  // ---------- model ----------
+  // A label is a row of parts (text or picture) plus whole-label options.
+  let nextId = 1;
+  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, ...o });
+  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, ...o });
+  const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false };
+  const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
-  let state = load('lt.current', defaults);
-  let saved = (() => { try { return JSON.parse(localStorage.getItem('lt.saved') || '[]'); } catch { return []; } })();
-  let image = null; // HTMLImageElement
-  let lastBitmap = null; // { bits, width }
-
-  // ---------- rendering ----------
-  function fontString(px) {
-    return `${state.italic ? 'italic ' : ''}${state.bold ? '700' : '400'} ${px}px "${state.font}", sans-serif`;
+  // Older versions stored { before, text, img, font, ... }; convert those.
+  function normalise(raw) {
+    if (!raw || typeof raw !== 'object') return freshLabel();
+    const l = { ...labelDefaults };
+    for (const k of Object.keys(labelDefaults)) if (k in raw) l[k] = raw[k];
+    if (Array.isArray(raw.parts)) {
+      l.parts = raw.parts.map((p) => (p.type === 'image' ? imagePart({ ...p, id: undefined }) : textPart({ ...p, id: undefined })))
+        .map((p) => ({ ...p, id: nextId++ }));
+    } else {
+      const style = {};
+      for (const k of ['font', 'bold', 'italic', 'size', 'spacing']) if (k in raw) style[k] = raw[k];
+      l.parts = [];
+      if (raw.before) l.parts.push(textPart({ ...style, text: raw.before }));
+      if (raw.img) l.parts.push(imagePart({ src: raw.img, dither: !!raw.dither }));
+      if (raw.text || !l.parts.length) l.parts.push(textPart({ ...style, text: raw.text || '' }));
+    }
+    return l;
   }
 
-  function renderBitmap() {
-    // Rows 0 and 31 of the 32-dot head never print (confirmed on a real 200B), so draw in rows 1-30.
-    const top = 1;
-    const H = HEAD_ROWS - 2;
-    const split = (t) => (t || '').replace(/\s+$/, '').split('\n').slice(0, 3);
-    const blocks = [split(state.before), split(state.text)];
-    const n = Math.max(1, ...blocks.map((l) => l.length));
+  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const loadJSON = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 
-    // measure text at supersampled resolution; both blocks share one size
+  let label = normalise(loadJSON('lt.current', null) || freshLabel());
+  let selectedId = label.parts[0]?.id ?? null;
+  let saved = loadJSON('lt.saved', []);
+  let lastBitmap = null; // { bits, width }
+  let layout = [];       // [{ id, x, w }] in label dots, for hit testing
+  const selected = () => label.parts.find((p) => p.id === selectedId) || null;
+
+  // ---------- rendering ----------
+  const fontString = (p, px) => `${p.italic ? 'italic ' : ''}${p.bold ? '700' : '400'} ${px}px "${p.font}", sans-serif`;
+  const lum = (d, i) => (d[i + 3] < 128 ? 255 : 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+
+  const images = new Map(); // src -> HTMLImageElement (loaded)
+  function getImage(src) {
+    if (!src) return null;
+    const im = images.get(src);
+    if (im) return im.complete && im.naturalWidth ? im : null;
+    const n = new Image();
+    n.onload = redraw;
+    n.src = src;
+    images.set(src, n);
+    return null;
+  }
+
+  const pendingFonts = new Set();
+  function ensureFont(p) {
+    const f = fontString(p, 40);
+    if (document.fonts.check(f) || pendingFonts.has(f)) return;
+    pendingFonts.add(f);
+    document.fonts.load(f).then(redraw, () => {});
+  }
+
+  // Returns { w, bits } where bits is a Uint8Array of w * H (1 = black), drawn in rows 0..H-1.
+  function renderText(p, cut) {
+    ensureFont(p);
+    const lines = (p.text || '').replace(/\s+$/, '').split('\n').slice(0, 3);
+    if (!lines.some((l) => l.trim())) return { w: 0, bits: new Uint8Array(0) };
+    const n = lines.length;
     const meas = document.createElement('canvas').getContext('2d');
-    meas.font = fontString(100);
-    try { meas.letterSpacing = '0px'; } catch {}
-    // Fit the ink of the text actually typed, so capitals with no descenders fill the height.
-    let inkAsc = 0, inkDesc = 0;
-    for (const l of blocks.flat()) {
+    meas.font = fontString(p, 100);
+    // Fit the ink of the letters actually typed, so capitals with no descenders fill the height.
+    let asc = 0, desc = 0;
+    for (const l of lines) {
       if (!l.trim()) continue;
-      const mm = meas.measureText(l);
-      inkAsc = Math.max(inkAsc, mm.actualBoundingBoxAscent);
-      inkDesc = Math.max(inkDesc, mm.actualBoundingBoxDescent);
+      const m = meas.measureText(l);
+      asc = Math.max(asc, m.actualBoundingBoxAscent);
+      desc = Math.max(desc, m.actualBoundingBoxDescent);
     }
-    if (inkAsc + inkDesc <= 0) { const mm = meas.measureText('Hg'); inkAsc = mm.actualBoundingBoxAscent; inkDesc = mm.actualBoundingBoxDescent; }
-    const m = { actualBoundingBoxAscent: inkAsc };
-    const ratio = (inkAsc + inkDesc) / 100 || 1.2;
+    const ratio = (asc + desc) / 100 || 1.2;
     const lineBox = (H * SS) / n;
-    // leave one dot between lines
-    const fontPx = Math.max(4, ((H * SS - (n - 1) * SS) / n / ratio) * (state.size / 100));
-    meas.font = fontString(fontPx);
-    try { meas.letterSpacing = `${state.spacing * SS}px`; } catch {}
-    const parts = blocks.map((lines) => {
-      const widths = lines.map((l) => (l ? meas.measureText(l).width : 0));
-      const any = lines.some((l) => l.trim());
-      return { lines, widths, w: any ? Math.ceil(Math.max(...widths) / SS) : 0 };
-    });
+    const fontPx = Math.max(4, ((H * SS - (n - 1) * SS) / n / ratio) * (p.size / 100)); // one dot between lines
+    meas.font = fontString(p, fontPx);
+    try { meas.letterSpacing = `${p.spacing * SS}px`; } catch {}
+    const widths = lines.map((l) => (l ? meas.measureText(l).width : 0));
+    const w = Math.max(1, Math.ceil(Math.max(...widths) / SS));
 
-    // picture
-    let imgW = 0;
-    if (image) imgW = Math.max(1, Math.round((image.naturalWidth / image.naturalHeight) * H));
-
-    // row of pieces: text before, picture, text after, with a gap between neighbours
-    const GAP = 2 * DOTS_PER_MM;
-    const pieces = [{ kind: 'text', p: parts[0] }, { kind: 'img' }, { kind: 'text', p: parts[1] }]
-      .map((q) => ({ ...q, w: q.kind === 'img' ? imgW : q.p.w }))
-      .filter((q) => q.w > 0);
-    const content = pieces.reduce((a, q) => a + q.w, 0) + GAP * Math.max(0, pieces.length - 1);
-
-    const pad = Math.round(state.pad * DOTS_PER_MM);
-    let W = Math.max(pad * 2 + content, Math.round(state.fixed * DOTS_PER_MM), 40);
-    let x0 = pad;
-    const free = W - pad * 2 - content;
-    if (state.align === 'center') x0 = pad + Math.floor(free / 2);
-    if (state.align === 'right') x0 = pad + free;
-    let imgX = x0;
-    { let x = x0; for (const q of pieces) { q.x = x; if (q.kind === 'img') imgX = x; x += q.w + GAP; } }
-
-    // text layer
     const big = document.createElement('canvas');
-    big.width = W * SS; big.height = H * SS;
+    big.width = w * SS; big.height = H * SS;
     const g = big.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, big.width, big.height);
-    g.fillStyle = '#000'; g.font = fontString(fontPx); g.textBaseline = 'alphabetic';
-    try { g.letterSpacing = `${state.spacing * SS}px`; } catch {}
-    for (const q of pieces) {
-      if (q.kind !== 'text') continue;
-      const { lines, widths, w } = q.p;
-      const textX = q.x * SS;
-      // centre the block's lines vertically, each on its own line box
-      const offset = ((n - lines.length) * lineBox) / 2;
-      lines.forEach((l, i) => {
-        const boxTop = offset + i * lineBox;
-        const full = ratio * fontPx;
-        const baseline = boxTop + (lineBox - full) / 2 + (m.actualBoundingBoxAscent / 100) * fontPx;
-        let x = textX;
-        if (state.align === 'center') x = textX + (w * SS - widths[i]) / 2;
-        if (state.align === 'right') x = textX + (w * SS - widths[i]);
-        g.fillText(l, x, baseline);
-      });
-    }
+    g.fillStyle = '#000'; g.font = fontString(p, fontPx); g.textBaseline = 'alphabetic';
+    try { g.letterSpacing = `${p.spacing * SS}px`; } catch {}
+    lines.forEach((l, i) => {
+      const baseline = i * lineBox + (lineBox - ratio * fontPx) / 2 + (asc / 100) * fontPx;
+      g.fillText(l, (w * SS - widths[i]) / 2, baseline);
+    });
     const small = document.createElement('canvas');
-    small.width = W; small.height = H;
+    small.width = w; small.height = H;
     const s = small.getContext('2d', { willReadFrequently: true });
     s.imageSmoothingEnabled = true; s.imageSmoothingQuality = 'high';
-    s.drawImage(big, 0, 0, W, H);
-    const tdata = s.getImageData(0, 0, W, H).data;
+    s.drawImage(big, 0, 0, w, H);
+    const d = s.getImageData(0, 0, w, H).data;
+    const bits = new Uint8Array(w * H);
+    for (let i = 0; i < w * H; i++) if (lum(d, i * 4) < cut) bits[i] = 1;
+    return { w, bits };
+  }
 
-    // image layer
-    let idata = null;
-    if (image) {
-      const ic = document.createElement('canvas'); ic.width = W; ic.height = H;
-      const ig = ic.getContext('2d', { willReadFrequently: true });
-      ig.fillStyle = '#fff'; ig.fillRect(0, 0, W, H);
-      ig.imageSmoothingQuality = 'high';
-      ig.drawImage(image, imgX, 0, imgW, H);
-      idata = ig.getImageData(0, 0, W, H).data;
-    }
-
-    const cut = 255 * (1 - state.threshold / 100);
-    const bits = new Uint8Array(W * HEAD_ROWS);
-    const lum = (d, i) => (d[i + 3] < 128 ? 255 : 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-
-    // image pixels, optionally dithered
-    if (idata) {
-      const gray = new Float32Array(W * H);
-      for (let i = 0; i < W * H; i++) gray[i] = lum(idata, i * 4);
-      for (let y = 0; y < H; y++) for (let x = imgX; x < imgX + imgW && x < W; x++) {
-        const i = y * W + x, old = gray[i], v = old < cut ? 0 : 255;
-        if (v === 0) bits[(y + top) * W + x] = 1;
-        if (state.dither) {
-          const e = old - v;
-          if (x + 1 < W) gray[i + 1] += e * 7 / 16;
-          if (y + 1 < H) {
-            if (x > 0) gray[i + W - 1] += e * 3 / 16;
-            gray[i + W] += e * 5 / 16;
-            if (x + 1 < W) gray[i + W + 1] += e / 16;
-          }
+  function renderImage(p, cut) {
+    const im = getImage(p.src);
+    if (!im) return { w: p.src ? 30 : 0, bits: new Uint8Array(p.src ? 30 * H : 0) };
+    const h = Math.max(4, Math.round(H * (p.size / 100)));
+    const w = Math.max(1, Math.round((im.naturalWidth / im.naturalHeight) * h));
+    const y0 = Math.floor((H - h) / 2);
+    const c = document.createElement('canvas'); c.width = w; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, H);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(im, 0, y0, w, h);
+    const d = g.getImageData(0, 0, w, H).data;
+    const gray = new Float32Array(w * H);
+    for (let i = 0; i < w * H; i++) gray[i] = lum(d, i * 4);
+    const bits = new Uint8Array(w * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, old = gray[i], v = old < cut ? 0 : 255;
+      if (v === 0) bits[i] = 1;
+      if (p.dither) {
+        const e = old - v;
+        if (x + 1 < w) gray[i + 1] += e * 7 / 16;
+        if (y + 1 < H) {
+          if (x > 0) gray[i + w - 1] += e * 3 / 16;
+          gray[i + w] += e * 5 / 16;
+          if (x + 1 < w) gray[i + w + 1] += e / 16;
         }
       }
     }
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      if (lum(tdata, (y * W + x) * 4) < cut) bits[(y + top) * W + x] = 1;
+    return { w, bits };
+  }
+
+  // Cache part renders so dragging and typing stay quick.
+  const cache = new Map();
+  function renderPart(p, cut) {
+    const key = JSON.stringify({ ...p, id: 0, cut, ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40)) });
+    const hit = cache.get(p.id);
+    if (hit && hit.key === key) return hit.r;
+    const r = p.type === 'image' ? renderImage(p, cut) : renderText(p, cut);
+    cache.set(p.id, { key, r });
+    return r;
+  }
+
+  function renderBitmap() {
+    const cut = 255 * (1 - label.threshold / 100);
+    const rendered = label.parts.map((p) => ({ p, r: renderPart(p, cut) }));
+    const shown = rendered.filter((q) => q.r.w > 0);
+    const gap = Math.round(label.gap * DOTS_PER_MM);
+    const content = shown.reduce((a, q) => a + q.r.w, 0) + gap * Math.max(0, shown.length - 1);
+    const pad = Math.round(label.pad * DOTS_PER_MM);
+    const W = Math.max(pad * 2 + content, Math.round(label.fixed * DOTS_PER_MM), 40);
+    const free = W - pad * 2 - content;
+    let x = pad + (label.align === 'center' ? Math.floor(free / 2) : label.align === 'right' ? free : 0);
+
+    const bits = new Uint8Array(W * HEAD_ROWS);
+    layout = [];
+    for (const { p, r } of rendered) {
+      if (!r.w) { layout.push({ id: p.id, x, w: 0 }); continue; }
+      for (let y = 0; y < H; y++) for (let i = 0; i < r.w; i++) if (r.bits[y * r.w + i]) bits[(y + TOP) * W + x + i] = 1;
+      layout.push({ id: p.id, x, w: r.w });
+      x += r.w + gap;
     }
-    if (state.frame) {
-      for (let x = 0; x < W; x++) { bits[top * W + x] = 1; bits[(top + H - 1) * W + x] = 1; }
-      for (let y = top; y < top + H; y++) { bits[y * W] = 1; bits[y * W + W - 1] = 1; }
+    if (label.frame) {
+      for (let i = 0; i < W; i++) { bits[TOP * W + i] = 1; bits[(TOP + H - 1) * W + i] = 1; }
+      for (let y = TOP; y < TOP + H; y++) { bits[y * W] = 1; bits[y * W + W - 1] = 1; }
     }
-    if (state.invert) for (let y = top; y < top + H; y++) for (let x = 0; x < W; x++) bits[y * W + x] ^= 1;
+    if (label.invert) for (let y = TOP; y < TOP + H; y++) for (let i = 0; i < W; i++) bits[y * W + i] ^= 1;
     return { bits, width: W };
   }
 
   function forPrinter({ bits, width }) {
     const W = width * STRETCH;
     const out = new Uint8Array(W * HEAD_ROWS);
-    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < W; x++) {
-      out[y * W + x] = bits[y * width + Math.floor(x / STRETCH)];
-    }
+    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < W; x++) out[y * W + x] = bits[y * width + Math.floor(x / STRETCH)];
     return { bits: out, width: W };
   }
 
+  let dragging = null; // { id }
   function draw() {
     const bm = renderBitmap();
     lastBitmap = bm;
@@ -177,61 +210,192 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < bm.width; x++) {
       if (bm.bits[y * bm.width + x]) g.fillRect(x * SCALE, y * SCALE, SCALE, SCALE);
     }
+    // outline the selected part
+    const sel = layout.find((l) => l.id === selectedId);
+    if (sel) {
+      const pad = 3 * SCALE;
+      g.strokeStyle = dragging ? '#ff8a00' : '#f5c400';
+      g.lineWidth = Math.max(3, SCALE);
+      g.setLineDash(dragging ? [] : [3 * SCALE, 2 * SCALE]);
+      g.strokeRect(sel.x * SCALE - pad / 2, 2, Math.max(sel.w, 4) * SCALE + pad, c.height - 4);
+    }
     $('len').textContent = Math.round(bm.width / DOTS_PER_MM);
     $('dots').textContent = bm.width * STRETCH;
+    renderChips();
   }
 
   let raf = 0;
   const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
-  const commit = () => { store('lt.current', state); redraw(); };
+  const commit = () => { store('lt.current', label); redraw(); };
 
-  // ---------- controls ----------
-  $('fonts').innerHTML = FONTS.map(([f, label]) =>
-    `<button data-font="${f}" style="font-family:'${f}'" aria-pressed="false">${label}</button>`).join('');
-
-  function syncUI() {
-    $('text').value = state.text;
-    $('before').value = state.before || '';
-    document.querySelectorAll('[data-align]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === state.align)));
-    document.querySelectorAll('[data-font]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.font === state.font)));
-    $('bold').setAttribute('aria-pressed', String(state.bold));
-    $('italic').setAttribute('aria-pressed', String(state.italic));
-    for (const k of ['size', 'spacing', 'pad', 'fixed', 'threshold']) $(k).value = state[k];
-    for (const k of ['invert', 'frame', 'dither']) $(k).checked = state[k];
-    $('sizeV').textContent = `${state.size}%`;
-    $('spacingV').textContent = `${state.spacing}`;
-    $('thresholdV').textContent = `${state.threshold}%`;
+  // ---------- parts bar ----------
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const partName = (p) => (p.type === 'image' ? 'Picture' : (p.text || '').replace(/\n/g, ' / ').trim() || 'Empty text');
+  function renderChips() {
+    const html = label.parts.map((p) => `<button class="chip" data-part="${p.id}" aria-pressed="${p.id === selectedId}">${
+      p.type === 'image' && p.src ? `<img src="${esc(p.src)}" alt="">` : ''}<span>${esc(partName(p))}</span></button>`).join('');
+    if ($('chips').dataset.html !== html) { $('chips').innerHTML = html; $('chips').dataset.html = html; }
   }
-
-  $('text').addEventListener('input', (e) => { state.text = e.target.value; commit(); });
-  $('before').addEventListener('input', (e) => { state.before = e.target.value; commit(); });
-  document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => { state.align = b.dataset.align; syncUI(); commit(); }));
-  $('fonts').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-font]'); if (!b) return;
-    state.font = b.dataset.font; syncUI();
-    try { await document.fonts.load(fontString(40)); } catch {}
-    commit();
+  $('chips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-part]'); if (!b) return;
+    select(+b.dataset.part);
   });
-  $('bold').addEventListener('click', () => { state.bold = !state.bold; syncUI(); commit(); });
-  $('italic').addEventListener('click', () => { state.italic = !state.italic; syncUI(); commit(); });
-  for (const k of ['size', 'spacing', 'pad', 'fixed', 'threshold']) $(k).addEventListener('input', (e) => {
-    const v = parseFloat(e.target.value); state[k] = Number.isFinite(v) ? v : defaults[k]; syncUI(); commit();
-  });
-  for (const k of ['invert', 'frame', 'dither']) $(k).addEventListener('change', (e) => { state[k] = e.target.checked; commit(); });
 
-  function showPicture(source) {
-    const has = !!state.img;
-    $('pic').hidden = !has;
-    if (has) { $('picThumb').src = state.img; if (source) $('picSource').textContent = source; }
-    $('imgLabel').textContent = has ? 'Replace with an upload' : 'Upload a picture';
+  function select(id) {
+    selectedId = id;
+    renderEditor(); redraw();
   }
-  function setImage(src, source = 'Uploaded picture') {
-    if (!src) { image = null; state.img = null; showPicture(); commit(); return; }
-    const im = new Image();
-    im.onload = () => { image = im; state.img = src; showPicture(source); commit(); };
-    im.onerror = () => status('That picture could not be read.', true);
-    im.src = src;
+
+  function insertAfterSelected(part) {
+    const i = label.parts.findIndex((p) => p.id === selectedId);
+    label.parts.splice(i < 0 ? label.parts.length : i + 1, 0, part);
+    selectedId = part.id;
+    renderEditor(); commit();
   }
+
+  $('addText').addEventListener('click', () => {
+    const cur = selected();
+    const style = cur?.type === 'text' ? { font: cur.font, bold: cur.bold, italic: cur.italic } : {};
+    insertAfterSelected(textPart({ ...style, text: 'Text' }));
+    const t = $('partText'); if (t) { t.focus(); t.select(); }
+  });
+  $('addPicture').addEventListener('click', () => { $('img').dataset.mode = 'add'; $('img').click(); });
+
+  // ---------- dragging on the preview ----------
+  function dotAt(e) {
+    const r = $('preview').getBoundingClientRect();
+    return ((e.clientX - r.left) / r.width) * (lastBitmap?.width || 1);
+  }
+  function partAt(x) {
+    const shown = layout.filter((l) => l.w > 0);
+    let best = null, bestD = Infinity;
+    for (const l of shown) {
+      const d = x < l.x ? l.x - x : x > l.x + l.w ? x - (l.x + l.w) : 0;
+      if (d < bestD) { bestD = d; best = l; }
+    }
+    return best;
+  }
+  let press = null;
+  $('preview').addEventListener('pointerdown', (e) => {
+    const hit = partAt(dotAt(e)); if (!hit) return;
+    press = { id: hit.id, x0: e.clientX, moved: false };
+    if (selectedId !== hit.id) select(hit.id);
+    $('preview').setPointerCapture(e.pointerId);
+  });
+  $('preview').addEventListener('pointermove', (e) => {
+    if (!press) return;
+    if (!press.moved && Math.abs(e.clientX - press.x0) < 8) return;
+    press.moved = true; dragging = { id: press.id };
+    // live reorder: move the part past any neighbour whose midpoint the pointer crosses
+    const x = dotAt(e);
+    const i = label.parts.findIndex((p) => p.id === press.id);
+    const L = (id) => layout.find((l) => l.id === id);
+    const prev = label.parts[i - 1], next = label.parts[i + 1];
+    if (prev && L(prev.id) && x < L(prev.id).x + L(prev.id).w / 2) { label.parts.splice(i - 1, 2, label.parts[i], prev); commit(); }
+    else if (next && L(next.id) && x > L(next.id).x + L(next.id).w / 2) { label.parts.splice(i, 2, next, label.parts[i]); commit(); }
+    else redraw();
+  });
+  const endPress = () => { if (press) { press = null; dragging = null; redraw(); } };
+  $('preview').addEventListener('pointerup', endPress);
+  $('preview').addEventListener('pointercancel', endPress);
+
+  // ---------- selected-part editor ----------
+  const fontButtons = (p) => FONTS.map(([f, l]) => `<button data-font="${f}" style="font-family:'${f}'" aria-pressed="${p.font === f}">${l}</button>`).join('');
+  function renderEditor() {
+    const p = selected();
+    const box = $('editor');
+    if (!p) { box.innerHTML = '<h2>Part</h2><p class="empty">Add a text or picture part above, or tap one in the preview to edit it.</p>'; return; }
+    const i = label.parts.indexOf(p);
+    const tools = `<div class="row">
+        <button data-act="left" ${i === 0 ? 'disabled' : ''} aria-label="Move part left">← Move</button>
+        <button data-act="right" ${i === label.parts.length - 1 ? 'disabled' : ''} aria-label="Move part right">Move →</button>
+        <button data-act="delete" class="danger">Delete part</button>
+      </div>`;
+    if (p.type === 'text') {
+      box.innerHTML = `<h2>Text part</h2>
+        <label for="partText">Up to three lines</label>
+        <textarea id="partText" spellcheck="false">${esc(p.text)}</textarea>
+        <div class="row">
+          <div class="seg" role="group" aria-label="Style">
+            <button data-act="bold" aria-pressed="${p.bold}"><b>B</b></button>
+            <button data-act="italic" aria-pressed="${p.italic}"><i>I</i></button>
+          </div>
+        </div>
+        <div class="grid">
+          <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
+          <div><label for="partSpacing">Letter spacing ${p.spacing}</label><input id="partSpacing" type="range" min="-2" max="8" step="0.5" value="${p.spacing}"></div>
+        </div>
+        <label style="margin-top:14px">Font</label>
+        <div class="fonts">${fontButtons(p)}</div>
+        ${tools}`;
+    } else {
+      box.innerHTML = `<h2>Picture part</h2>
+        <div class="pic">${p.src ? `<img src="${esc(p.src)}" alt="Current picture">` : ''}
+          <button data-act="replace">Replace picture</button></div>
+        <div class="grid">
+          <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
+          <label class="check"><input type="checkbox" id="partDither" ${p.dither ? 'checked' : ''}> Dither (for photos)</label>
+        </div>
+        ${tools}`;
+    }
+  }
+
+  const editor = $('editor');
+  editor.addEventListener('input', (e) => {
+    const p = selected(); if (!p) return;
+    if (e.target.id === 'partText') { p.text = e.target.value; commit(); }
+    if (e.target.id === 'partSize') { p.size = +e.target.value; e.target.previousElementSibling.textContent = `Size ${p.size}%`; commit(); }
+    if (e.target.id === 'partSpacing') { p.spacing = +e.target.value; e.target.previousElementSibling.textContent = `Letter spacing ${p.spacing}`; commit(); }
+  });
+  editor.addEventListener('change', (e) => {
+    const p = selected(); if (!p) return;
+    if (e.target.id === 'partDither') { p.dither = e.target.checked; commit(); }
+  });
+  editor.addEventListener('click', (e) => {
+    const p = selected(); if (!p) return;
+    const f = e.target.closest('[data-font]');
+    if (f) { p.font = f.dataset.font; editor.querySelectorAll('[data-font]').forEach((b) => b.setAttribute('aria-pressed', String(b === f))); commit(); return; }
+    const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
+    const i = label.parts.indexOf(p);
+    if (a === 'bold' || a === 'italic') { p[a] = !p[a]; renderEditor(); commit(); }
+    if (a === 'left' && i > 0) { label.parts.splice(i - 1, 2, p, label.parts[i - 1]); renderEditor(); commit(); }
+    if (a === 'right' && i < label.parts.length - 1) { label.parts.splice(i, 2, label.parts[i + 1], p); renderEditor(); commit(); }
+    if (a === 'delete') {
+      label.parts.splice(i, 1);
+      selectedId = label.parts[Math.min(i, label.parts.length - 1)]?.id ?? null;
+      renderEditor(); commit();
+    }
+    if (a === 'replace') { $('img').dataset.mode = 'replace'; $('img').click(); }
+  });
+
+  // ---------- whole-label options ----------
+  function syncLabelUI() {
+    document.querySelectorAll('[data-align]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === label.align)));
+    for (const k of ['gap', 'pad', 'fixed', 'threshold']) $(k).value = label[k];
+    for (const k of ['invert', 'frame']) $(k).checked = label[k];
+    $('thresholdV').textContent = `${label.threshold}%`;
+  }
+  document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => { label.align = b.dataset.align; syncLabelUI(); commit(); }));
+  for (const k of ['gap', 'pad', 'fixed', 'threshold']) $(k).addEventListener('input', (e) => {
+    const v = parseFloat(e.target.value); label[k] = Number.isFinite(v) ? v : labelDefaults[k]; $('thresholdV').textContent = `${label.threshold}%`; commit();
+  });
+  for (const k of ['invert', 'frame']) $(k).addEventListener('change', (e) => { label[k] = e.target.checked; commit(); });
+
+  function setLabel(l, msg) {
+    label = l; selectedId = label.parts[0]?.id ?? null;
+    syncLabelUI(); renderEditor(); commit();
+    if (msg !== undefined) status(msg);
+  }
+
+  $('newLabel').addEventListener('click', () => {
+    const cur = label.parts.find((p) => p.type === 'text');
+    const style = cur ? { font: cur.font, bold: cur.bold, italic: cur.italic } : {};
+    setLabel({ ...labelDefaults, parts: [textPart(style)] }, '');
+    $('copies').value = 1;
+    $('partText')?.focus();
+  });
+
+  // ---------- pictures ----------
   // Rasterise any image source to a small PNG (keeps saved labels small and SVGs consistent).
   function rasterise(src) {
     return new Promise((resolve, reject) => {
@@ -248,152 +412,159 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
   $('img').addEventListener('change', (e) => {
     const f = e.target.files[0]; if (!f) return;
+    const mode = e.target.dataset.mode;
     const r = new FileReader();
-    r.onload = () => rasterise(r.result).then(setImage, () => status('That picture could not be read.', true));
+    r.onload = () => rasterise(r.result).then((png) => {
+      const p = selected();
+      if (mode === 'replace' && p?.type === 'image') { p.src = png; renderEditor(); commit(); }
+      else insertAfterSelected(imagePart({ src: png }));
+    }, () => status('That picture could not be read.', true));
     r.readAsDataURL(f);
+    e.target.value = '';
   });
 
-  // ---------- labels from a link ----------
-  // #svg=<encodeURIComponent(svg)>, #svg64=<base64url(svg)> or #svgz=<base64url(gzip(svg))>, plus optional &text= &copies=
-  // See LINK-FORMAT.md. The SVG is drawn as an <img>, so scripts inside it never run.
+  // ---------- links (see LINK-FORMAT.md) ----------
+  // The SVG is drawn as an <img>, so scripts inside it never run.
   function svgToDataUrl(svgText) {
     const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
     const root = doc.documentElement;
     if (root.nodeName !== 'svg' || doc.querySelector('parsererror')) throw new Error('not a valid SVG');
     if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     const vb = (root.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-    let w = vb.length === 4 ? vb[2] : parseFloat(root.getAttribute('width'));
-    let h = vb.length === 4 ? vb[3] : parseFloat(root.getAttribute('height'));
+    const w = vb.length === 4 ? vb[2] : parseFloat(root.getAttribute('width'));
+    const h = vb.length === 4 ? vb[3] : parseFloat(root.getAttribute('height'));
     if (!(w > 0 && h > 0)) throw new Error('the SVG needs a viewBox');
     if (vb.length !== 4) root.setAttribute('viewBox', `0 0 ${w} ${h}`);
     root.setAttribute('width', String(w * 8));
     root.setAttribute('height', String(h * 8));
-    const xml = new XMLSerializer().serializeToString(root);
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(root));
   }
 
-  function base64UrlBytes(s) {
-    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, ''));
-    return Uint8Array.from(b, (c) => c.charCodeAt(0));
-  }
-  const fromBase64Url = (s) => new TextDecoder().decode(base64UrlBytes(s));
-  async function fromGzipBase64Url(s) {
-    const stream = new Blob([base64UrlBytes(s)]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Response(stream).text();
-  }
+  const b64urlToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '')), (c) => c.charCodeAt(0));
+  const bytesToB64url = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const fromB64url = (s) => new TextDecoder().decode(b64urlToBytes(s));
+  const gunzip = async (s) => new Response(new Blob([b64urlToBytes(s)]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const gzip = async (text) => new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
 
-  // ---- link options (see LINK-FORMAT.md) ----
   const num = (v, lo, hi, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
-  const flag = (v) => /^(1|true|yes|on)$/i.test(String(v));
-  function settingsFromParams(p) {
-    const o = {};
-    if ('before' in p) o.before = p.before;
-    if ('text' in p) o.text = p.text;
-    if ('font' in p) {
-      const f = FONTS.find(([name, label]) => [name, label].some((x) => x.toLowerCase() === p.font.toLowerCase()));
-      if (f) o.font = f[0];
-    }
-    if ('align' in p) { const a = p.align.toLowerCase(); o.align = a === 'centre' ? 'center' : ['left', 'center', 'right'].includes(a) ? a : 'center'; }
-    if ('bold' in p) o.bold = flag(p.bold);
-    if ('italic' in p) o.italic = flag(p.italic);
-    if ('size' in p) o.size = num(p.size, 40, 100, 100);
-    if ('spacing' in p) o.spacing = num(p.spacing, -2, 8, 0);
-    if ('pad' in p) o.pad = num(p.pad, 0, 40, defaults.pad);
-    if ('fixed' in p) o.fixed = num(p.fixed, 0, 300, 0);
-    if ('darkness' in p) o.threshold = num(p.darkness, 20, 80, 50);
-    if ('invert' in p) o.invert = flag(p.invert);
-    if ('border' in p) o.frame = flag(p.border);
-    if ('dither' in p) o.dither = flag(p.dither);
-    if ('copies' in p) $('copies').value = num(p.copies, 1, 20, 1) | 0;
-    return o;
+  const flag = (v) => v === true || /^(1|true|yes|on)$/i.test(String(v));
+  const findFont = (name) => FONTS.find(([n, l]) => [n, l].some((x) => x.toLowerCase() === String(name).toLowerCase()))?.[0];
+
+  function labelOptions(o) {
+    const l = {};
+    if ('align' in o) { const a = String(o.align).toLowerCase(); l.align = a === 'centre' ? 'center' : ['left', 'center', 'right'].includes(a) ? a : 'center'; }
+    if ('gap' in o) l.gap = num(o.gap, 0, 40, labelDefaults.gap);
+    if ('pad' in o) l.pad = num(o.pad, 0, 40, labelDefaults.pad);
+    if ('fixed' in o) l.fixed = num(o.fixed, 0, 300, 0);
+    if ('darkness' in o) l.threshold = num(o.darkness, 20, 80, 50);
+    if ('invert' in o) l.invert = flag(o.invert);
+    if ('border' in o) l.frame = flag(o.border);
+    if ('copies' in o) $('copies').value = num(o.copies, 1, 20, 1) | 0;
+    return l;
   }
-  function linkForState() {
-    const d = defaults, q = [];
-    const add = (k, v) => q.push(`${k}=${encodeURIComponent(v)}`);
-    if (state.img) add('png', state.img.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
-    if (state.before) add('before', state.before);
-    add('text', state.text);
-    if (state.font !== d.font) add('font', state.font);
-    if (state.align !== d.align) add('align', state.align);
-    if (state.bold !== d.bold) add('bold', state.bold ? 1 : 0);
-    if (state.italic) add('italic', 1);
-    if (state.size !== d.size) add('size', state.size);
-    if (state.spacing !== d.spacing) add('spacing', state.spacing);
-    if (state.pad !== d.pad) add('pad', state.pad);
-    if (state.fixed) add('fixed', state.fixed);
-    if (state.threshold !== d.threshold) add('darkness', state.threshold);
-    if (state.invert) add('invert', 1);
-    if (state.frame) add('border', 1);
-    if (state.dither) add('dither', 1);
+  function textOptions(o) {
+    const t = {};
+    if ('font' in o && findFont(o.font)) t.font = findFont(o.font);
+    if ('bold' in o) t.bold = flag(o.bold);
+    if ('italic' in o) t.italic = flag(o.italic);
+    if ('size' in o) t.size = num(o.size, 40, 100, 100);
+    if ('spacing' in o) t.spacing = num(o.spacing, -2, 8, 0);
+    return t;
+  }
+  async function pictureFrom(o) {
+    if (o.svgz) return rasterise(svgToDataUrl(await gunzip(o.svgz)));
+    if (o.svg64) return rasterise(svgToDataUrl(fromB64url(o.svg64)));
+    if (o.svg) return rasterise(svgToDataUrl(o.svg));
+    if (o.png) return 'data:image/png;base64,' + String(o.png).replace(/-/g, '+').replace(/_/g, '/');
+    return null;
+  }
+
+  // label JSON: { parts: [ {text, font, …} | {svg|svg64|svgz|png, size, dither} ], align, gap, pad, … }
+  async function labelFromJSON(j) {
+    const l = { ...labelDefaults, ...labelOptions(j), parts: [] };
+    for (const p of Array.isArray(j.parts) ? j.parts : []) {
+      if (p && typeof p.text === 'string') l.parts.push(textPart({ ...textOptions(p), text: p.text }));
+      else if (p) {
+        const src = await pictureFrom(p);
+        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither) }));
+      }
+    }
+    return l;
+  }
+
+  // Flat keys (older links): picture via svg/svg64/svgz/png, text via before/text.
+  async function labelFromFlat(q) {
+    const style = textOptions(q);
+    const l = { ...labelDefaults, ...labelOptions(q), parts: [] };
+    if (q.before) l.parts.push(textPart({ ...style, text: q.before }));
+    const src = await pictureFrom(q);
+    if (src) l.parts.push(imagePart({ src, dither: flag(q.dither) }));
+    if (q.text) l.parts.push(textPart({ ...style, text: q.text }));
+    return l;
+  }
+
+  async function linkForLabel() {
+    const j = { parts: label.parts.map((p) => (p.type === 'text'
+      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing }
+      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither })) };
+    for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
+    if (label.frame) j.border = true;
+    if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;
     const copies = parseInt($('copies').value, 10) || 1;
-    if (copies > 1) add('copies', copies);
-    return `${location.origin}${location.pathname}#${q.join('&')}`;
+    if (copies > 1) j.copies = copies;
+    return `${location.origin}${location.pathname}#labelz=${bytesToB64url(await gzip(JSON.stringify(j)))}`;
   }
 
   async function importFromHash() {
     const raw = location.hash.slice(1);
     if (!raw) return;
-    const params = {};
+    const q = {};
     for (const part of raw.split('&')) {
       const i = part.indexOf('=');
       if (i < 1) continue;
-      try { params[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { params[part.slice(0, i)] = part.slice(i + 1); }
+      try { q[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { q[part.slice(0, i)] = part.slice(i + 1); }
     }
-    const KEYS = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies'];
-    if (!KEYS.some((k) => k in params)) return;
+    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies'];
+    const isJSON = 'label' in q || 'labelz' in q || 'label64' in q;
+    if (!isJSON && !FLAT.some((k) => k in q)) return;
     history.replaceState(null, '', location.pathname + location.search);
     try {
-      const svg = 'svgz' in params ? await fromGzipBase64Url(params.svgz)
-        : 'svg64' in params ? fromBase64Url(params.svg64) : params.svg;
-      state = { ...defaults, text: '', ...settingsFromParams(params) };
-      try { await document.fonts.load(fontString(40)); } catch {}
-      if (params.png && !svg) {
-        const png = 'data:image/png;base64,' + params.png.replace(/-/g, '+').replace(/_/g, '/');
-        await new Promise((r, j) => { const im = new Image(); im.onload = () => { image = im; state.img = png; r(); }; im.onerror = () => j(new Error('unreadable picture')); im.src = png; });
-        showPicture('Picture from a link');
-      } else
-      if (svg) {
-        const png = await rasterise(svgToDataUrl(svg));
-        image = null; state.img = null;
-        await new Promise((r) => { const im = new Image(); im.onload = () => { image = im; state.img = png; r(); }; im.src = png; });
-        showPicture('Drawing from a link');
-      } else { image = null; showPicture(); }
-      if (params.copies) $('copies').value = Math.min(20, Math.max(1, parseInt(params.copies, 10) || 1));
-      syncUI(); commit();
-      status('Label loaded from link. Check the preview, then press Print.');
+      let l;
+      if (isJSON) {
+        const text = 'labelz' in q ? await gunzip(q.labelz) : 'label64' in q ? fromB64url(q.label64) : q.label;
+        l = await labelFromJSON(JSON.parse(text));
+      } else l = await labelFromFlat(q);
+      if (!l.parts.length) l.parts.push(textPart());
+      setLabel(l, 'Label loaded from link. Check the preview, then press Print.');
     } catch (err) {
       status(`Couldn’t load the label from the link: ${err.message}`, true);
     }
   }
   addEventListener('hashchange', importFromHash);
-  $('clearImg').addEventListener('click', () => { $('img').value = ''; setImage(null); });
+
   $('copyLink').addEventListener('click', async () => {
-    const link = linkForState();
-    try { await navigator.clipboard.writeText(link); status('Link copied. Opening it loads this exact label.'); }
-    catch { status('Couldn’t copy automatically. Here’s the link: ' + link); }
-  });
-  $('newLabel').addEventListener('click', () => {
-    // keep the font and style choices, clear the content
-    state = { ...state, before: '', text: '', img: null, fixed: 0, invert: false, frame: false, dither: false };
-    image = null; $('img').value = ''; $('copies').value = 1;
-    syncUI(); showPicture(); commit(); status('');
-    $('text').focus();
+    let link = '';
+    try { link = await linkForLabel(); await navigator.clipboard.writeText(link); status('Link copied. Opening it loads this exact label.'); }
+    catch { status(link ? `Couldn’t copy automatically. Here’s the link: ${link}` : 'Couldn’t make a link for this label.', !link); }
   });
 
   // ---------- saved labels ----------
-  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function renderSaved() {
     $('saved').innerHTML = saved.length
-      ? saved.map((s, i) => `<div class="item"><span style="font-family:'${esc(s.font)}'">${esc([s.before, s.text].filter(Boolean).join(' · ').replace(/\n/g, ' / ') || '(picture)')}</span><button data-use="${i}">Use</button><button data-del="${i}" aria-label="Delete">Delete</button></div>`).join('')
+      ? saved.map((s, i) => {
+        const l = normalise(s);
+        const name = l.parts.map(partName).join(' · ') || '(empty)';
+        return `<div class="item"><span>${esc(name)}</span><button data-use="${i}">Use</button><button data-del="${i}" aria-label="Delete">Delete</button></div>`;
+      }).join('')
       : '<p class="empty">Labels you save appear here, ready to reprint.</p>';
   }
   $('save').addEventListener('click', () => {
-    saved.unshift({ ...state }); saved = saved.slice(0, 50);
+    saved.unshift(JSON.parse(JSON.stringify(label))); saved = saved.slice(0, 50);
     store('lt.saved', saved); renderSaved(); status('Saved.');
   });
   $('saved').addEventListener('click', (e) => {
     const u = e.target.closest('[data-use]'), d = e.target.closest('[data-del]');
-    if (u) { state = { ...defaults, ...saved[+u.dataset.use] }; syncUI(); setImage(state.img, 'Picture from saved label'); document.fonts.load(fontString(40)).then(commit, commit); }
+    if (u) setLabel(normalise(saved[+u.dataset.use]), '');
     if (d) { saved.splice(+d.dataset.del, 1); store('lt.saved', saved); renderSaved(); }
   });
 
@@ -489,11 +660,34 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   $('connect').addEventListener('click', () => { if (device?.gatt?.connected) { device.gatt.disconnect(); } else connect(); });
   $('print').addEventListener('click', print);
 
+  // ---------- updates ----------
+  // A newer deploy installs a waiting service worker; offer a button that switches to it.
+  // The label is saved on every change, so it comes back after the reload.
+  function setupUpdates() {
+    if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
+    const bar = $('update');
+    const offer = (w) => {
+      bar.hidden = false;
+      $('updateNow').onclick = () => { store('lt.current', label); $('updateNow').disabled = true; w.postMessage('update'); };
+    };
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
+      });
+      const check = () => reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+      setInterval(check, 30 * 60 * 1000);
+    }).catch(() => {});
+  }
+
   // ---------- boot ----------
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  syncUI(); renderSaved(); checkSupport();
-  if (state.img) setImage(state.img, 'Picture');
+  setupUpdates();
+  syncLabelUI(); renderEditor(); renderSaved(); checkSupport();
   draw();
   importFromHash();
-  document.fonts.ready.then(() => document.fonts.load(fontString(40))).then(redraw, redraw);
+  document.fonts.ready.then(redraw, redraw);
 }

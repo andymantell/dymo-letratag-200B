@@ -6,15 +6,14 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 
 ## Features
 
-- Text before and after a picture, each up to three lines, with ten fonts, bold, italic, alignment, letter spacing and size
+- Build a label from any number of **text and picture parts**. Tap a part in the preview to edit it, drag it sideways to reorder, or use the part buttons.
+- Each text part has its own font (ten to choose from), bold, italic, size and letter spacing, and is sized to fill the tape height.
+- Picture parts take uploads or drawings from links, with optional dithering for photos.
 - A dot-for-dot preview of exactly what goes to the print head
-- Pictures and logos, with optional dithering for photos. The current picture is shown with a Remove button
-- A New label button that clears the content
-- White-on-black and border options, fixed length and end margins
-- Saved labels for quick reprints
-- Multiple copies
-- Works offline once installed
-- **Copy link** shares the exact label, and any link can carry every option. Labels open from a link, so a Claude chat can draw a label and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md)
+- Whole-label options: spacing, end margins, fixed length, darkness, white on black, border
+- Saved labels, **Copy link** to share an exact label, and multiple copies
+- Installs to the home screen, works offline, and shows an **Update** button when a new version is deployed. Your label is kept across the update.
+- Opens labels from a link, so a Claude chat can design one and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md).
 
 ## Requirements
 
@@ -33,5 +32,8 @@ Each column is printed twice (2× horizontal stretch), which gives correct propo
 The Bluetooth log under Printer shows every byte that is sent and received.
 
 ## Development
+
+The deploy workflow stamps `sw.js` with the commit id, so every deploy offers the Update button to installed copies. There's nothing to bump by hand.
+
 
 It has no build step. Serve the folder over HTTP, for example with `python3 -m http.server`, and open `http://localhost:8000` in Chrome. Web Bluetooth works on localhost and HTTPS only.

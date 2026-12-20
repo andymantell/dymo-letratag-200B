@@ -70,12 +70,27 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 .pic{display:flex;gap:12px;align-items:center;background:var(--bg);border-radius:8px;padding:8px;margin-bottom:14px}
 .pic[hidden]{display:none}
 .pic img{height:56px;max-width:45%;object-fit:contain;background:#fff;border-radius:4px}
-.pic span{flex:1;font-size:15px;color:var(--mute)}
+.parts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 4px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 100%}
+.chip{display:inline-flex;align-items:center;gap:8px;max-width:220px;background:#38383b;border:2px solid #4a4a4e;color:#fff;font-weight:500}
+.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip img{height:24px;background:#fff;border-radius:3px}
+.chip[aria-pressed=true]{border-color:var(--acc)}
+.hint{color:#a6a6a0;font-size:14px;margin:4px 0 10px}
+#preview{touch-action:none;cursor:grab}
+button.danger{color:var(--bad)}
+.update{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:center;background:var(--acc);color:var(--acc-ink);padding:8px 16px;font-weight:600}
+.update[hidden]{display:none}
+.update button.primary{background:var(--acc-ink);color:var(--acc);border-color:var(--acc-ink)}
 .side{display:flex;flex-direction:column;gap:24px}
 @media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
 </style>
 </head>
 <body>
+<div class="update" id="update" hidden role="status">
+  <span>A new version of Label studio is ready.</span>
+  <button id="updateNow" class="primary">Update</button>
+</div>
 <header>
   <div>
     <h1>Label studio</h1>
@@ -89,7 +104,14 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 
 <div class="stage">
   <div class="stage-in">
-    <div class="tape-wrap"><div class="tape" id="tape"><canvas id="preview" aria-label="Exact print preview"></canvas></div></div>
+    <div class="tape-wrap"><div class="tape" id="tape"><canvas id="preview" aria-label="Exact print preview. Tap a part to edit it, drag it sideways to reorder."></canvas></div></div>
+    <div class="parts">
+      <div class="chips" id="chips" role="group" aria-label="Parts, in order"></div>
+      <button id="addText">+ Text</button>
+      <button id="addPicture">+ Picture</button>
+      <input type="file" id="img" accept="image/*" hidden>
+    </div>
+    <p class="hint">Tap a part to edit it. Drag it sideways to move it.</p>
     <div class="meta">
       <span>About <b id="len">0</b> mm long · <span id="dots">0</span> columns</span>
       <div class="printbar">
@@ -105,60 +127,26 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 
 <main>
   <div class="side">
-    <section>
-      <h2>Text</h2>
-      <label for="before">Before the picture</label>
-      <textarea id="before" spellcheck="false" rows="1" style="min-height:52px"></textarea>
-      <label for="text" style="margin-top:12px">After the picture (or on its own)</label>
-      <textarea id="text" spellcheck="false">Spare keys</textarea>
-      <p class="note">Each box takes up to three lines. Both use the same size, so they line up.</p>
-      <div class="row">
-        <div class="seg" role="group" aria-label="Alignment">
-          <button data-align="left" aria-pressed="false" aria-label="Align left">Left</button>
-          <button data-align="center" aria-pressed="true" aria-label="Align centre">Centre</button>
-          <button data-align="right" aria-pressed="false" aria-label="Align right">Right</button>
-        </div>
-        <div class="seg" role="group" aria-label="Style">
-          <button id="bold" aria-pressed="true"><b>B</b></button>
-          <button id="italic" aria-pressed="false"><i>I</i></button>
-        </div>
-      </div>
-      <div class="grid">
-        <div><label for="size">Text size <span id="sizeV"></span></label><input id="size" type="range" min="40" max="100" value="100"></div>
-        <div><label for="spacing">Letter spacing <span id="spacingV"></span></label><input id="spacing" type="range" min="-2" max="8" value="0" step="0.5"></div>
-      </div>
-    </section>
+    <section id="editor" aria-live="polite"></section>
 
     <section>
-      <h2>Font</h2>
-      <div class="fonts" id="fonts"></div>
-    </section>
-
-    <section>
-      <h2>Layout</h2>
+      <h2>Whole label</h2>
       <div class="grid">
+        <div><label for="gap">Space between parts (mm)</label><input id="gap" type="number" min="0" max="40" step="0.5" value="2"></div>
         <div><label for="pad">Blank margin each end (mm)</label><input id="pad" type="number" min="0" max="40" step="1" value="4"></div>
-        <div><label for="fixed">Fixed length (mm, 0 = fit text)</label><input id="fixed" type="number" min="0" max="300" step="1" value="0"></div>
-        <div><label for="threshold">Ink darkness <span id="thresholdV"></span></label><input id="threshold" type="range" min="20" max="80" value="50"></div>
+        <div><label for="fixed">Fixed length (mm, 0 = fit)</label><input id="fixed" type="number" min="0" max="300" step="1" value="0"></div>
+      </div>
+      <div class="row">
+        <div class="seg" role="group" aria-label="Position on a fixed-length label">
+          <button data-align="left" aria-pressed="false">Left</button>
+          <button data-align="center" aria-pressed="true">Centre</button>
+          <button data-align="right" aria-pressed="false">Right</button>
+        </div>
       </div>
       <div class="grid">
+        <div><label for="threshold">Ink darkness <span id="thresholdV"></span></label><input id="threshold" type="range" min="20" max="80" value="50"></div>
         <label class="check"><input type="checkbox" id="invert"> White on black</label>
         <label class="check"><input type="checkbox" id="frame"> Border</label>
-      </div>
-    </section>
-
-    <section>
-      <h2>Picture</h2>
-      <p class="note" style="margin:0 0 10px">A logo or icon goes before the text, scaled to the tape height. Simple, high-contrast images work best.</p>
-      <div class="pic" id="pic" hidden>
-        <img id="picThumb" alt="Current picture">
-        <span id="picSource"></span>
-        <button id="clearImg">Remove</button>
-      </div>
-      <label for="img" id="imgLabel">Upload a picture</label>
-      <input type="file" id="img" accept="image/*" style="width:100%;min-height:44px">
-      <div class="grid">
-        <label class="check"><input type="checkbox" id="dither"> Dither (for photos)</label>
       </div>
     </section>
   </div>
