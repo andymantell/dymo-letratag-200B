@@ -6,9 +6,10 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 
 ## Features
 
-- Up to three lines of text, ten fonts, bold, italic, alignment, letter spacing and size
+- Text before and after a picture, each up to three lines, with ten fonts, bold, italic, alignment, letter spacing and size
 - A dot-for-dot preview of exactly what goes to the print head
-- Pictures and logos, with optional dithering for photos
+- Pictures and logos, with optional dithering for photos. The current picture is shown with a Remove button
+- A New label button that clears the content
 - White-on-black and border options, fixed length and end margins
 - Saved labels for quick reprints
 - Multiple copies

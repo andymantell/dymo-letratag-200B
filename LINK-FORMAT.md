@@ -4,7 +4,7 @@ The app can load a label from its URL, so another tool (or a Claude chat) can de
 The payload goes in the `#` fragment, so it is never sent to a server.
 
 ```
-https://andymantell.github.io/dymo-letratag-200B/#svg=<data>[&text=<text>][&copies=<n>][&pad=<mm>]
+https://andymantell.github.io/dymo-letratag-200B/#svg=<data>[&before=<text>][&text=<text>][&copies=<n>][&pad=<mm>]
 ```
 
 | Key | Value |
@@ -12,7 +12,8 @@ https://andymantell.github.io/dymo-letratag-200B/#svg=<data>[&text=<text>][&copi
 | `svg` | The SVG, URL-encoded (`encodeURIComponent`). |
 | `svg64` | The SVG as UTF-8, then base64url, with or without padding. |
 | `svgz` | The SVG gzipped, then base64url. This gives the shortest links. |
-| `text` | Optional. URL-encoded text placed after the picture, in the app's current font. |
+| `before` | Optional. URL-encoded text placed before the picture. |
+| `text` | Optional. URL-encoded text placed after the picture. |
 | `copies` | Optional. A number of copies from 1 to 20. |
 | `pad` | Optional. The blank margin at each end in mm. The default is 4. |
 

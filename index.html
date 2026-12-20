@@ -67,6 +67,10 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 .warn{background:var(--acc);color:var(--acc-ink);padding:12px 16px;border-radius:8px;margin-top:14px;display:none;font-size:15px}
 .warn a{color:inherit}
 .log{font:13px/1.45 ui-monospace,Menlo,monospace;max-height:180px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px 10px;margin-top:10px;white-space:pre-wrap;color:var(--mute)}
+.pic{display:flex;gap:12px;align-items:center;background:var(--bg);border-radius:8px;padding:8px;margin-bottom:14px}
+.pic[hidden]{display:none}
+.pic img{height:56px;max-width:45%;object-fit:contain;background:#fff;border-radius:4px}
+.pic span{flex:1;font-size:15px;color:var(--mute)}
 .side{display:flex;flex-direction:column;gap:24px}
 @media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
 </style>
@@ -77,7 +81,10 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     <h1>Label studio</h1>
     <p>For the LetraTag 200B. Design a label, check every dot in the preview, print over Bluetooth.</p>
   </div>
-  <button id="connect"><span class="dot" id="dot"></span><span id="connectText">Connect printer</span></button>
+  <div class="row" style="margin-top:0">
+    <button id="newLabel">New label</button>
+    <button id="connect"><span class="dot" id="dot"></span><span id="connectText">Connect printer</span></button>
+  </div>
 </header>
 
 <div class="stage">
@@ -100,8 +107,11 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
   <div class="side">
     <section>
       <h2>Text</h2>
-      <label for="text">Up to three lines</label>
+      <label for="before">Before the picture</label>
+      <textarea id="before" spellcheck="false" rows="1" style="min-height:52px"></textarea>
+      <label for="text" style="margin-top:12px">After the picture (or on its own)</label>
       <textarea id="text" spellcheck="false">Spare keys</textarea>
+      <p class="note">Each box takes up to three lines. Both use the same size, so they line up.</p>
       <div class="row">
         <div class="seg" role="group" aria-label="Alignment">
           <button data-align="left" aria-pressed="false" aria-label="Align left">Left</button>
@@ -140,10 +150,13 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     <section>
       <h2>Picture</h2>
       <p class="note" style="margin:0 0 10px">A logo or icon goes before the text, scaled to the tape height. Simple, high-contrast images work best.</p>
-      <div class="row" style="margin-top:0">
-        <input type="file" id="img" accept="image/*" style="flex:1;min-height:44px">
+      <div class="pic" id="pic" hidden>
+        <img id="picThumb" alt="Current picture">
+        <span id="picSource"></span>
         <button id="clearImg">Remove</button>
       </div>
+      <label for="img" id="imgLabel">Upload a picture</label>
+      <input type="file" id="img" accept="image/*" style="width:100%;min-height:44px">
       <div class="grid">
         <label class="check"><input type="checkbox" id="dither"> Dither (for photos)</label>
       </div>
