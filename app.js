@@ -205,22 +205,84 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
     im.onerror = () => status('That picture could not be read.', true);
     im.src = src;
   }
-  $('img').addEventListener('change', (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    const r = new FileReader();
-    r.onload = () => {
-      // shrink before storing so saved labels stay small
+  // Rasterise any image source to a small PNG (keeps saved labels small and SVGs consistent).
+  function rasterise(src) {
+    return new Promise((resolve, reject) => {
       const im = new Image();
       im.onload = () => {
         const h = 120, w = Math.max(1, Math.round(im.naturalWidth / im.naturalHeight * h));
         const c = document.createElement('canvas'); c.width = w; c.height = h;
         const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(im, 0, 0, w, h);
-        setImage(c.toDataURL('image/png'));
+        resolve(c.toDataURL('image/png'));
       };
-      im.src = r.result;
-    };
+      im.onerror = () => reject(new Error('unreadable image'));
+      im.src = src;
+    });
+  }
+  $('img').addEventListener('change', (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => rasterise(r.result).then(setImage, () => status('That picture could not be read.', true));
     r.readAsDataURL(f);
   });
+
+  // ---------- labels from a link ----------
+  // #svg=<encodeURIComponent(svg)>, #svg64=<base64url(svg)> or #svgz=<base64url(gzip(svg))>, plus optional &text= &copies=
+  // See LINK-FORMAT.md. The SVG is drawn as an <img>, so scripts inside it never run.
+  function svgToDataUrl(svgText) {
+    const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (root.nodeName !== 'svg' || doc.querySelector('parsererror')) throw new Error('not a valid SVG');
+    if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const vb = (root.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    let w = vb.length === 4 ? vb[2] : parseFloat(root.getAttribute('width'));
+    let h = vb.length === 4 ? vb[3] : parseFloat(root.getAttribute('height'));
+    if (!(w > 0 && h > 0)) throw new Error('the SVG needs a viewBox');
+    if (vb.length !== 4) root.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    root.setAttribute('width', String(w * 8));
+    root.setAttribute('height', String(h * 8));
+    const xml = new XMLSerializer().serializeToString(root);
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+  }
+
+  function base64UrlBytes(s) {
+    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, ''));
+    return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  }
+  const fromBase64Url = (s) => new TextDecoder().decode(base64UrlBytes(s));
+  async function fromGzipBase64Url(s) {
+    const stream = new Blob([base64UrlBytes(s)]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(stream).text();
+  }
+
+  async function importFromHash() {
+    const raw = location.hash.slice(1);
+    if (!raw) return;
+    const params = {};
+    for (const part of raw.split('&')) {
+      const i = part.indexOf('=');
+      if (i < 1) continue;
+      try { params[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { params[part.slice(0, i)] = part.slice(i + 1); }
+    }
+    if (!('svg' in params || 'svg64' in params || 'svgz' in params || 'text' in params)) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    try {
+      const svg = 'svgz' in params ? await fromGzipBase64Url(params.svgz)
+        : 'svg64' in params ? fromBase64Url(params.svg64) : params.svg;
+      state = { ...defaults, text: params.text ?? '', pad: 'pad' in params ? Number(params.pad) || 0 : defaults.pad };
+      if (svg) {
+        const png = await rasterise(svgToDataUrl(svg));
+        image = null; state.img = null;
+        await new Promise((r) => { const im = new Image(); im.onload = () => { image = im; state.img = png; r(); }; im.src = png; });
+      } else { image = null; }
+      if (params.copies) $('copies').value = Math.min(20, Math.max(1, parseInt(params.copies, 10) || 1));
+      syncUI(); commit();
+      status('Label loaded from link. Check the preview, then press Print.');
+    } catch (err) {
+      status(`Couldn’t load the label from the link: ${err.message}`, true);
+    }
+  }
+  addEventListener('hashchange', importFromHash);
   $('clearImg').addEventListener('click', () => { $('img').value = ''; setImage(null); });
 
   // ---------- saved labels ----------
@@ -352,5 +414,6 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
   syncUI(); renderSaved(); checkSupport();
   if (state.img) setImage(state.img);
   draw();
+  importFromHash();
   document.fonts.ready.then(() => document.fonts.load(fontString(40))).then(redraw, redraw);
 }
