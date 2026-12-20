@@ -3,42 +3,67 @@
 The app can load a label from its URL, so another tool (or a Claude chat) can design a label and hand it over with one tap.
 The payload goes in the `#` fragment, so it is never sent to a server.
 
-```
-https://andymantell.github.io/dymo-letratag-200B/#key=value&key=value…
-```
-
-Every value must be URL-encoded. Any key can be left out. A link resets the label to the defaults first, then applies the keys it carries. **Copy link** in the app builds a link for the current label.
-
-**Picture** (use at most one)
+A label is a row of **parts**, text or pictures, in any number and order, plus some whole-label options. A link carries the label as JSON in one of three forms:
 
 | Key | Value |
 |---|---|
-| `svgz` | An SVG, gzipped, then base64url. This gives the shortest links and is the best choice for drawings. |
-| `svg64` | An SVG as UTF-8, then base64url. |
-| `svg` | An SVG, URL-encoded. |
-| `png` | A PNG, base64url. **Copy link** uses this for uploaded pictures. |
+| `labelz` | The JSON gzipped, then base64url. This gives the shortest links and is what **Copy link** makes. |
+| `label64` | The JSON as UTF-8, then base64url. |
+| `label` | The JSON, URL-encoded. |
 
-**Text and options**
+```
+https://andymantell.github.io/dymo-letratag-200B/#labelz=H4sI…
+```
+
+Opening a link replaces the current label. Nothing prints until you press **Print**.
+
+### Label JSON
+
+```json
+{
+  "parts": [
+    { "text": "Merry", "font": "Oswald" },
+    { "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 30'>…</svg>" },
+    { "text": "Surf\nclub", "italic": true }
+  ],
+  "border": true,
+  "copies": 2
+}
+```
+
+**Text part.** It must contain `text`. A `\n` starts a new line, up to 3 lines. Each text part is sized independently to fill the height.
 
 | Key | Value | Default |
 |---|---|---|
-| `before` | Text before the picture. Use `%0A` for a new line, up to 3 lines. | none |
-| `text` | Text after the picture, or the only text. Up to 3 lines. | none |
-| `font` | `Inter`, `Hanken Grotesk`, `Roboto Condensed`, `Oswald`, `Archivo Black`, `Silkscreen`, `Space Mono`, `Libre Baskerville`, `Pacifico` or `Caveat`. The button labels also work (`pixel`, `mono`, `heavy`, `script` and so on). Case doesn't matter. | `Inter` |
-| `align` | `left`, `center` (or `centre`), or `right` | `center` |
-| `bold` | `1` or `0` | `1` |
-| `italic` | `1` or `0` | `0` |
-| `size` | Text size as a percentage of the full height, 40 to 100 | `100` |
-| `spacing` | Letter spacing in dots, -2 to 8 | `0` |
-| `pad` | Blank margin at each end in mm, 0 to 40 | `4` |
-| `fixed` | Fixed label length in mm, where 0 means fit the content | `0` |
-| `darkness` | Ink threshold from 20 to 80. Higher makes grey print black. | `50` |
-| `invert` | `1` for white on black | `0` |
-| `border` | `1` for a border | `0` |
-| `dither` | `1` to dither the picture (for photos) | `0` |
-| `copies` | 1 to 20 | `1` |
+| `font` | `Inter`, `Hanken Grotesk`, `Roboto Condensed`, `Oswald`, `Archivo Black`, `Silkscreen`, `Space Mono`, `Libre Baskerville`, `Pacifico` or `Caveat`. The button labels also work (`pixel`, `mono`, `heavy`, `script` and so on). | `Inter` |
+| `bold` | true or false | true |
+| `italic` | true or false | false |
+| `size` | Size as a percentage of the full height, 40 to 100 | 100 |
+| `spacing` | Letter spacing in dots, -2 to 8 | 0 |
 
-When the app opens the link, it loads the label, clears the fragment and shows the preview. Nothing prints until you press **Print**.
+**Picture part.** Give exactly one of `svgz` (gzipped then base64url), `svg64` (base64url), `svg` (the SVG text) or `png` (base64url).
+
+| Key | Value | Default |
+|---|---|---|
+| `size` | Height as a percentage of the full height, 40 to 100 | 100 |
+| `dither` | true for photos | false |
+
+**Whole label**
+
+| Key | Value | Default |
+|---|---|---|
+| `gap` | Space between parts in mm | 2 |
+| `pad` | Blank margin at each end in mm | 4 |
+| `fixed` | Fixed length in mm, where 0 means fit the content | 0 |
+| `align` | `left`, `center` or `right`, for where the content sits on a fixed-length label | `center` |
+| `darkness` | Ink threshold from 20 to 80 | 50 |
+| `invert` | true for white on black | false |
+| `border` | true for a border | false |
+| `copies` | 1 to 20 | 1 |
+
+### Older flat links
+
+Links from earlier versions still work. They use `#svgz=…&before=…&text=…`, plus the option keys above as flat `key=value` pairs. They give a label of text before the picture, then the picture, then text.
 
 ## Drawing rules
 
