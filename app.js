@@ -5,6 +5,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const DOTS_PER_MM = 8;   // ~203 dpi head; length shown is an estimate
   const SS = 4;            // supersampling for text
   const SCALE = 4;         // preview zoom
+  const STRETCH = 2;       // each column is printed twice; 1x prints too narrow (confirmed on a real 200B)
 
   const FONTS = [
     ['Inter', 'Inter'], ['Hanken Grotesk', 'Grotesk'], ['Roboto Condensed', 'Condensed'],
@@ -13,7 +14,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   ];
 
   const defaults = { text: 'Spare keys', font: 'Inter', align: 'center', bold: true, italic: false, size: 100, spacing: 0, pad: 4, fixed: 0, threshold: 50, invert: false, frame: false, dither: false, img: null };
-  const settingsDefaults = { stretch: '2', rotate: false, skipTop: true };
+  const settingsDefaults = { skipTop: true };
 
   const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -131,13 +132,10 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   function forPrinter({ bits, width }) {
-    const k = Number(settings.stretch) || 1;
-    const W = width * k;
+    const W = width * STRETCH;
     const out = new Uint8Array(W * HEAD_ROWS);
     for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < W; x++) {
-      let sx = Math.floor(x / k), sy = y;
-      if (settings.rotate) { sx = width - 1 - sx; sy = HEAD_ROWS - 1 - y; }
-      out[y * W + x] = bits[sy * width + sx];
+      out[y * W + x] = bits[y * width + Math.floor(x / STRETCH)];
     }
     return { bits: out, width: W };
   }
@@ -155,7 +153,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (bm.bits[y * bm.width + x]) g.fillRect(x * SCALE, y * SCALE, SCALE, SCALE);
     }
     $('len').textContent = Math.round(bm.width / DOTS_PER_MM);
-    $('dots').textContent = bm.width * (Number(settings.stretch) || 1);
+    $('dots').textContent = bm.width * STRETCH;
   }
 
   let raf = 0;
@@ -177,8 +175,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('sizeV').textContent = `${state.size}%`;
     $('spacingV').textContent = `${state.spacing}`;
     $('thresholdV').textContent = `${state.threshold}%`;
-    $('stretch').value = settings.stretch;
-    $('rotate').checked = settings.rotate; $('skipTop').checked = settings.skipTop;
+    $('skipTop').checked = settings.skipTop;
   }
 
   $('text').addEventListener('input', (e) => { state.text = e.target.value; commit(); });
@@ -195,8 +192,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const v = parseFloat(e.target.value); state[k] = Number.isFinite(v) ? v : defaults[k]; syncUI(); commit();
   });
   for (const k of ['invert', 'frame', 'dither']) $(k).addEventListener('change', (e) => { state[k] = e.target.checked; commit(); });
-  for (const k of ['stretch']) $(k).addEventListener('change', (e) => { settings[k] = e.target.value; store('lt.settings', settings); redraw(); });
-  for (const k of ['rotate', 'skipTop']) $(k).addEventListener('change', (e) => { settings[k] = e.target.checked; store('lt.settings', settings); redraw(); });
+  for (const k of ['skipTop']) $(k).addEventListener('change', (e) => { settings[k] = e.target.checked; store('lt.settings', settings); redraw(); });
 
   function setImage(src) {
     if (!src) { image = null; state.img = null; commit(); return; }
