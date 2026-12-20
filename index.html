@@ -20,19 +20,23 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grote
 h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0;font-weight:800}
 h2{font-size:18px;margin:0 0 10px;font-weight:700}
 p{margin:0}
-header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;max-width:1240px;margin:0 auto;padding:24px 16px 16px}
-header p{color:var(--mute);max-width:60ch}
 .stage{display:flow-root;background:var(--body);padding:0 16px 28px;color:#efefea}
 /* the preview stays at the top of the screen while you scroll */
-.tape-band{position:sticky;top:0;z-index:5;background:var(--body);padding:22px 16px 0}
+/* the title bar and the preview stay at the top of the screen while you scroll */
+.top{position:sticky;top:0;z-index:5;background:var(--body);color:#efefea}
+header{display:flex;align-items:center;gap:8px;max-width:1240px;margin:0 auto;padding:12px 16px 0}
+header h1{font-size:24px;margin-right:2px}
+header .spacer{flex:1}
+button.icon{position:relative;width:44px;padding:0;display:inline-grid;place-items:center;background:#38383b;border-color:#4a4a4e;color:#fff}
+button.icon svg{width:22px;height:22px}
+button.icon.ghost{background:transparent;border-color:transparent;color:#c9c9c4}
+button.icon[aria-expanded=true]{color:var(--acc)}
+#connect .dot{position:absolute;top:6px;right:6px;width:9px;height:9px;margin:0;border:2px solid #38383b;box-sizing:content-box}
+#about{max-width:1240px;margin:0 auto;padding:10px 16px 0;color:#c9c9c4}
+.tape-band{padding:10px 16px 0}
 /* "Label studio" looks like a strip of printed tape: white tape, text made of dots */
 .tapetitle{display:inline-block;background:#fbfbf7;color:#141414;padding:.12em .45em .16em;border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,.25),0 6px 16px rgba(0,0,0,.18);transform:rotate(-1deg);font-family:Inter,system-ui,sans-serif;font-weight:900;letter-spacing:.01em;line-height:1.05}
-.tapetitle span{background:radial-gradient(circle,#141414 58%,transparent 62%) 0 0/3px 3px;-webkit-background-clip:text;background-clip:text;color:transparent}
-h1 .tapetitle{margin-bottom:10px}
-.mini{display:none;max-width:1240px;margin:-10px auto 0;padding-bottom:4px}
-.mini .tapetitle{font-size:20px;transform:none}
-.mini .tapetitle span{background-size:2px 2px}
-body.scrolled .mini{display:block}
+.tapetitle span{background:radial-gradient(circle,#141414 58%,transparent 62%) 0 0/2px 2px;-webkit-background-clip:text;background-clip:text;color:transparent}
 .stage-in{max-width:1240px;margin:0 auto}
 .tape-wrap{overflow-x:auto;padding:18px 0 10px}
 .tape{display:block;width:fit-content;max-width:100%;background:#fbfbf7;padding:14px 0;border-radius:3px;box-shadow:0 10px 30px rgba(0,0,0,.45);position:relative}
@@ -115,22 +119,27 @@ button.danger{color:var(--bad)}
     </div>
   </div>
 </div>
+<div class="top">
 <header>
-  <div>
-    <h1><span class="tapetitle"><span>Label studio</span></span></h1>
-    <p>For the LetraTag 200B. Design a label, check every dot in the preview, print over Bluetooth.</p>
-  </div>
-  <div class="row" style="margin-top:0">
-    <button id="newLabel">New label</button>
-    <button id="connect"><span class="dot" id="dot"></span><span id="connectText">Connect printer</span></button>
-  </div>
+  <h1><span class="tapetitle"><span>Label studio</span></span></h1>
+  <button id="infoBtn" class="icon ghost" aria-label="About Label studio" title="About" aria-expanded="false" aria-controls="about">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 10.5v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="7.3" r="1.4" fill="currentColor"/></svg>
+  </button>
+  <span class="spacer"></span>
+  <button id="newLabel" class="icon" aria-label="New label" title="New label">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 3v6h6M12 12v6M9 15h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="connect" class="icon" aria-label="Connect printer" title="Connect printer">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="dot" id="dot"></span>
+  </button>
 </header>
-
+<p id="about" hidden>For the LetraTag 200B. Design a label, check every dot in the preview, print over Bluetooth.</p>
 <div class="tape-band">
-  <div class="mini" aria-hidden="true"><span class="tapetitle"><span>Label studio</span></span></div>
   <div class="stage-in">
     <div class="tape-wrap"><div class="tape" id="tape"><canvas id="preview" aria-label="Exact print preview. Tap a part to edit it, drag it sideways to reorder."></canvas></div></div>
   </div>
+</div>
 </div>
 <div class="stage">
   <div class="stage-in">
