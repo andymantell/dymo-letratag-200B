@@ -1,10 +1,11 @@
-import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader, chunkBody, STATUS_TEXT, hex } from './protocol.js';
+import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, buildHeader, chunkBody, STATUS_TEXT, hex } from './protocol.js';
 
 {
   const $ = (id) => document.getElementById(id);
   const DOTS_PER_MM = 8;   // ~203 dpi head; length shown is an estimate
   const SS = 4;            // supersampling for text
   const SCALE = 4;         // preview zoom
+  const STRETCH = 2;       // each column is printed twice; 1x prints too narrow (confirmed on a real 200B)
 
   const FONTS = [
     ['Inter', 'Inter'], ['Hanken Grotesk', 'Grotesk'], ['Roboto Condensed', 'Condensed'],
@@ -13,7 +14,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
   ];
 
   const defaults = { text: 'Spare keys', font: 'Inter', align: 'center', bold: true, italic: false, size: 100, spacing: 0, pad: 4, fixed: 0, threshold: 50, invert: false, frame: false, dither: false, img: null };
-  const settingsDefaults = { variant: 'a', stretch: '2', chunk: 'auto', rotate: false, skipTop: true };
+  const settingsDefaults = { skipTop: true };
 
   const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -131,13 +132,10 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
   }
 
   function forPrinter({ bits, width }) {
-    const k = Number(settings.stretch) || 1;
-    const W = width * k;
+    const W = width * STRETCH;
     const out = new Uint8Array(W * HEAD_ROWS);
     for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < W; x++) {
-      let sx = Math.floor(x / k), sy = y;
-      if (settings.rotate) { sx = width - 1 - sx; sy = HEAD_ROWS - 1 - y; }
-      out[y * W + x] = bits[sy * width + sx];
+      out[y * W + x] = bits[y * width + Math.floor(x / STRETCH)];
     }
     return { bits: out, width: W };
   }
@@ -155,7 +153,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
       if (bm.bits[y * bm.width + x]) g.fillRect(x * SCALE, y * SCALE, SCALE, SCALE);
     }
     $('len').textContent = Math.round(bm.width / DOTS_PER_MM);
-    $('dots').textContent = bm.width * (Number(settings.stretch) || 1);
+    $('dots').textContent = bm.width * STRETCH;
   }
 
   let raf = 0;
@@ -177,8 +175,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
     $('sizeV').textContent = `${state.size}%`;
     $('spacingV').textContent = `${state.spacing}`;
     $('thresholdV').textContent = `${state.threshold}%`;
-    $('variant').value = settings.variant; $('stretch').value = settings.stretch; $('chunk').value = settings.chunk;
-    $('rotate').checked = settings.rotate; $('skipTop').checked = settings.skipTop;
+    $('skipTop').checked = settings.skipTop;
   }
 
   $('text').addEventListener('input', (e) => { state.text = e.target.value; commit(); });
@@ -195,8 +192,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
     const v = parseFloat(e.target.value); state[k] = Number.isFinite(v) ? v : defaults[k]; syncUI(); commit();
   });
   for (const k of ['invert', 'frame', 'dither']) $(k).addEventListener('change', (e) => { state[k] = e.target.checked; commit(); });
-  for (const k of ['variant', 'stretch', 'chunk']) $(k).addEventListener('change', (e) => { settings[k] = e.target.value; store('lt.settings', settings); redraw(); });
-  for (const k of ['rotate', 'skipTop']) $(k).addEventListener('change', (e) => { settings[k] = e.target.checked; store('lt.settings', settings); redraw(); });
+  for (const k of ['skipTop']) $(k).addEventListener('change', (e) => { settings[k] = e.target.checked; store('lt.settings', settings); redraw(); });
 
   function setImage(src) {
     if (!src) { image = null; state.img = null; commit(); return; }
@@ -360,31 +356,16 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
     else await tx.writeValue(data);
   }
 
-  let goodChunk = null;
   async function sendJob(body) {
     const header = buildHeader(body.length);
-    const sizes = settings.chunk === 'auto' ? [goodChunk || 500, 240, 180, 100, 19].filter((v, i, a) => a.indexOf(v) === i) : [Number(settings.chunk)];
+    const chunks = chunkBody(body, CHUNK_SIZE);
     log(`→ header ${hex(header)} (body ${body.length} bytes)`);
     await write(header);
-    await sleep(30);
-    for (const size of sizes) {
-      const chunks = chunkBody(body, size);
-      try {
-        await write(chunks[0]);
-      } catch (err) {
-        log(`Packet size ${size} refused (${err.message})`);
-        continue;
-      }
-      goodChunk = size;
-      log(`→ chunk 0/${chunks.length} (${chunks[0].length} bytes)`);
-      for (let i = 1; i < chunks.length; i++) {
-        await sleep(25);
-        await write(chunks[i]);
-        log(`→ chunk ${i}/${chunks.length} (${chunks[i].length} bytes)`);
-      }
-      return;
+    for (let i = 0; i < chunks.length; i++) {
+      await sleep(25);
+      await write(chunks[i]);
+      log(`→ chunk ${i}/${chunks.length} (${chunks[i].length} bytes)`);
     }
-    throw new Error('the printer refused every packet size');
   }
 
   async function print() {
@@ -392,14 +373,14 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, buildBody, buildHeader,
     if (!tx && !(await connect())) return;
     const copies = Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
     const job = forPrinter(lastBitmap);
-    const body = buildBody(job.bits, job.width, { copies, variant: settings.variant });
+    const body = buildBody(job.bits, job.width, { copies });
     $('print').disabled = true;
     status('Printing…');
     try {
       const reply = new Promise((r) => { waiter = r; setTimeout(() => { if (waiter === r) { waiter = null; r(null); } }, 20000); });
       await sendJob(body);
       const code = await reply;
-      if (code === null) status('Sent. The printer didn’t confirm; check the label. If nothing printed, try protocol variant B in Printer settings.');
+      if (code === null) status('Sent, but the printer didn’t confirm. Check the label, and the Bluetooth log in Printer settings.');
       else status(`${STATUS_TEXT[code] || `Printer replied with code ${code}`}.`, ![0, 1, 3].includes(code));
     } catch (err) {
       status(`Print failed: ${err.message}`, true); log(`Error: ${err.message}`);

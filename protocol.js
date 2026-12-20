@@ -3,22 +3,18 @@
 // Reverse engineered by others; this file follows:
 //   https://thermal-label.github.io/letratag/protocol/letratag-bt
 //   https://github.com/ysfchn/dymo-bluetooth
-// The two sources disagree in places, so those choices are exposed as "variants".
+// Where the two sources disagree, this follows thermal-label (ESC D 0x81, ESC p),
+// which printed correctly on a real LT-200B.
 
 export const SERVICE = 'be3dd650-2b3d-42f1-99c1-f0f749dd0678';
 export const PRINT_REQUEST = 'be3dd651-2b3d-42f1-99c1-f0f749dd0678'; // write without response
 export const PRINT_REPLY = 'be3dd652-2b3d-42f1-99c1-f0f749dd0678';   // notify
 
 export const HEAD_ROWS = 32;
-export const MAX_CHUNK = 500;
+// The spec allows 500-byte chunks, but Android silently drops writes that large.
+// 240 bytes printed correctly on a real LT-200B.
+export const CHUNK_SIZE = 240;
 const MAGIC = [0x12, 0x34];
-
-export const VARIANTS = {
-  // thermal-label: ESC D bpp byte 0x81, ends with ESC p (cut) before status.
-  a: { name: 'A (thermal-label)', bpp: 0x81, feed: [0x1b, 0x70, 0x30] },
-  // ysfchn/dymo-bluetooth: ESC D bpp byte 0x01, ends with ESC E (form feed).
-  b: { name: 'B (dymo-bluetooth)', bpp: 0x01, feed: [0x1b, 0x45] },
-};
 
 export const STATUS_TEXT = {
   0: 'Printed',
@@ -48,15 +44,14 @@ export function packColumns(bits, width) {
   return out;
 }
 
-export function buildBody(bits, width, { copies = 1, variant = 'a' } = {}) {
-  const v = VARIANTS[variant] || VARIANTS.a;
+export function buildBody(bits, width, { copies = 1 } = {}) {
   const parts = [
     [0x1b, 0x73, 0x9a, 0x02, 0x00, 0x00],               // ESC s: start job
   ];
   if (copies > 1) parts.push([0x1b, 0x23, copies & 0xff]); // ESC #: copies
-  parts.push([0x1b, 0x44, v.bpp, 0x02, ...le32(width), ...le32(HEAD_ROWS)]); // ESC D
+  parts.push([0x1b, 0x44, 0x81, 0x02, ...le32(width), ...le32(HEAD_ROWS)]); // ESC D
   parts.push(packColumns(bits, width));
-  parts.push(v.feed);
+  parts.push([0x1b, 0x70, 0x30]);                       // ESC p: feed/cut
   parts.push([0x1b, 0x41]);                             // ESC A: request status
   parts.push([0x1b, 0x51]);                             // ESC Q: end job
   const len = parts.reduce((n, p) => n + p.length, 0);
@@ -73,7 +68,7 @@ export function buildHeader(bodyLength) {
 }
 
 /** Split the body into indexed chunks; the last gets the 12 34 trailer. */
-export function chunkBody(body, size = MAX_CHUNK) {
+export function chunkBody(body, size = CHUNK_SIZE) {
   const chunks = [];
   const count = Math.max(1, Math.ceil(body.length / size));
   for (let i = 0; i < count; i++) {

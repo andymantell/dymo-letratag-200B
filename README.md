@@ -25,12 +25,9 @@ The printer's Bluetooth LE protocol is reverse engineered. This app follows the 
 [thermal-label](https://thermal-label.github.io/letratag/protocol/letratag-bt) and
 [ysfchn/dymo-bluetooth](https://github.com/ysfchn/dymo-bluetooth). The encoder is in `protocol.js`.
 
-The two sources disagree on some details, so **Printer settings** in the app has these controls:
+Where the two sources disagree, the app follows thermal-label (`ESC D 0x81`, ending with `ESC p`), which prints correctly on a real 200B. Packets are 240 bytes. The spec allows 500, but Android Chrome silently drops writes that large and the print hangs.
 
-- **Protocol variant.** A sends `ESC D 0x81` and ends with `ESC p`. B sends `ESC D 0x01` and ends with `ESC E`.
-- **Horizontal stretch.** Each column is repeated, because a 1× label reportedly prints too narrow.
-- **Packet size.** Auto starts at 500 bytes and steps down if the browser refuses a write.
-- **Rotate 180°.** Use it if text comes out upside down.
+Each column is printed twice (2× horizontal stretch), which gives correct proportions. **Printer settings** has one untested option: using the top and bottom dot rows.
 
 The Bluetooth log under Printer settings shows every byte that is sent and received.
 
