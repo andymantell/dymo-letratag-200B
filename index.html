@@ -81,6 +81,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 button.danger{color:var(--bad)}
 .update{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:center;background:var(--acc);color:var(--acc-ink);padding:8px 16px;font-weight:600}
 .update[hidden]{display:none}
+.update button.plain{background:transparent;border-color:var(--acc-ink);color:var(--acc-ink)}
 .update button.primary{background:var(--acc-ink);color:var(--acc);border-color:var(--acc-ink)}
 .side{display:flex;flex-direction:column;gap:24px}
 @media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
@@ -90,6 +91,11 @@ button.danger{color:var(--bad)}
 <div class="update" id="update" hidden role="status">
   <span>A new version of Label studio is ready.</span>
   <button id="updateNow" class="primary">Update</button>
+</div>
+<div class="update" id="install" hidden role="region" aria-label="Install">
+  <span>Install Label studio on your home screen for one-tap printing, even offline.</span>
+  <button id="installNow" class="primary">Install</button>
+  <button id="installNo" class="plain">Not now</button>
 </div>
 <header>
   <div>

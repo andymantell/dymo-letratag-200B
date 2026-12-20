@@ -699,8 +699,38 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     }).catch(() => {});
   }
 
+  // ---------- install banner ----------
+  // Chrome fires beforeinstallprompt when the app can be installed and isn't yet.
+  // "Not now" is remembered in this browser so the banner stays away.
+  function setupInstall() {
+    let dismissed = false;
+    try { dismissed = localStorage.getItem('lt.installDismissed') === '1'; } catch {}
+    const standalone = matchMedia('(display-mode: standalone)').matches;
+    if (dismissed || standalone) return;
+    let prompt = null;
+    addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      prompt = e;
+      $('install').hidden = false;
+    });
+    $('installNow').addEventListener('click', async () => {
+      if (!prompt) return;
+      prompt.prompt();
+      const { outcome } = await prompt.userChoice.catch(() => ({}));
+      prompt = null;
+      $('install').hidden = true;
+      if (outcome === 'dismissed') try { localStorage.setItem('lt.installDismissed', '1'); } catch {}
+    });
+    $('installNo').addEventListener('click', () => {
+      $('install').hidden = true;
+      try { localStorage.setItem('lt.installDismissed', '1'); } catch {}
+    });
+    addEventListener('appinstalled', () => { $('install').hidden = true; });
+  }
+
   // ---------- boot ----------
   setupUpdates();
+  setupInstall();
   syncLabelUI(); renderEditor(); renderSaved(); checkSupport();
   draw();
   importFromHash();
