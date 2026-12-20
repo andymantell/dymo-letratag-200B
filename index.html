@@ -159,11 +159,9 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 
     <section>
       <h2>Printer settings</h2>
-      <p class="note" style="margin:0">The print protocol is reverse engineered and the public notes disagree on a few details. If a label comes out wrong, these are the knobs to turn.</p>
+      <p class="note" style="margin:0">Adjust these if labels come out squashed, stretched or upside down.</p>
       <div class="grid">
-        <div><label for="variant">Protocol variant</label><select id="variant"><option value="a">A</option><option value="b">B</option></select></div>
         <div><label for="stretch">Horizontal stretch</label><select id="stretch"><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option></select></div>
-        <div><label for="chunk">Packet size</label><select id="chunk"><option value="auto" selected>Auto (240)</option><option value="500">500</option><option value="240">240</option><option value="180">180</option><option value="100">100</option><option value="19">19</option></select></div>
       </div>
       <div class="grid">
         <label class="check"><input type="checkbox" id="rotate"> Rotate 180°</label>
