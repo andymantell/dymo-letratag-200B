@@ -13,7 +13,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     ['Space Mono', 'Mono'], ['Libre Baskerville', 'Serif'], ['Pacifico', 'Script'], ['Caveat', 'Hand'],
   ];
 
-  const defaults = { text: 'Spare keys', font: 'Inter', align: 'center', bold: true, italic: false, size: 100, spacing: 0, pad: 4, fixed: 0, threshold: 50, invert: false, frame: false, dither: false, img: null };
+  const defaults = { before: '', text: 'Spare keys', font: 'Inter', align: 'center', bold: true, italic: false, size: 100, spacing: 0, pad: 4, fixed: 0, threshold: 50, invert: false, frame: false, dither: false, img: null };
   
   const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -32,34 +32,55 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     // Rows 0 and 31 of the 32-dot head never print (confirmed on a real 200B), so draw in rows 1-30.
     const top = 1;
     const H = HEAD_ROWS - 2;
-    const lines = state.text.replace(/\s+$/, '').split('\n').slice(0, 3);
-    const n = Math.max(1, lines.length);
-    const anyText = lines.some((l) => l.trim());
+    const split = (t) => (t || '').replace(/\s+$/, '').split('\n').slice(0, 3);
+    const blocks = [split(state.before), split(state.text)];
+    const n = Math.max(1, ...blocks.map((l) => l.length));
 
-    // measure text at supersampled resolution
+    // measure text at supersampled resolution; both blocks share one size
     const meas = document.createElement('canvas').getContext('2d');
     meas.font = fontString(100);
-    const m = meas.measureText('ÁHgjy|');
-    const ratio = (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / 100 || 1.2;
+    try { meas.letterSpacing = '0px'; } catch {}
+    // Fit the ink of the text actually typed, so capitals with no descenders fill the height.
+    let inkAsc = 0, inkDesc = 0;
+    for (const l of blocks.flat()) {
+      if (!l.trim()) continue;
+      const mm = meas.measureText(l);
+      inkAsc = Math.max(inkAsc, mm.actualBoundingBoxAscent);
+      inkDesc = Math.max(inkDesc, mm.actualBoundingBoxDescent);
+    }
+    if (inkAsc + inkDesc <= 0) { const mm = meas.measureText('Hg'); inkAsc = mm.actualBoundingBoxAscent; inkDesc = mm.actualBoundingBoxDescent; }
+    const m = { actualBoundingBoxAscent: inkAsc };
+    const ratio = (inkAsc + inkDesc) / 100 || 1.2;
     const lineBox = (H * SS) / n;
-    const fontPx = Math.max(4, (lineBox / ratio) * (state.size / 100));
+    // leave one dot between lines
+    const fontPx = Math.max(4, ((H * SS - (n - 1) * SS) / n / ratio) * (state.size / 100));
     meas.font = fontString(fontPx);
     try { meas.letterSpacing = `${state.spacing * SS}px`; } catch {}
-    const widths = lines.map((l) => (l ? meas.measureText(l).width : 0));
-    const textW = anyText ? Math.ceil(Math.max(...widths) / SS) : 0;
+    const parts = blocks.map((lines) => {
+      const widths = lines.map((l) => (l ? meas.measureText(l).width : 0));
+      const any = lines.some((l) => l.trim());
+      return { lines, widths, w: any ? Math.ceil(Math.max(...widths) / SS) : 0 };
+    });
 
     // picture
     let imgW = 0;
     if (image) imgW = Math.max(1, Math.round((image.naturalWidth / image.naturalHeight) * H));
-    const gap = image && anyText ? 2 * DOTS_PER_MM : 0;
+
+    // row of pieces: text before, picture, text after, with a gap between neighbours
+    const GAP = 2 * DOTS_PER_MM;
+    const pieces = [{ kind: 'text', p: parts[0] }, { kind: 'img' }, { kind: 'text', p: parts[1] }]
+      .map((q) => ({ ...q, w: q.kind === 'img' ? imgW : q.p.w }))
+      .filter((q) => q.w > 0);
+    const content = pieces.reduce((a, q) => a + q.w, 0) + GAP * Math.max(0, pieces.length - 1);
 
     const pad = Math.round(state.pad * DOTS_PER_MM);
-    const content = imgW + gap + textW;
     let W = Math.max(pad * 2 + content, Math.round(state.fixed * DOTS_PER_MM), 40);
     let x0 = pad;
     const free = W - pad * 2 - content;
     if (state.align === 'center') x0 = pad + Math.floor(free / 2);
     if (state.align === 'right') x0 = pad + free;
+    let imgX = x0;
+    { let x = x0; for (const q of pieces) { q.x = x; if (q.kind === 'img') imgX = x; x += q.w + GAP; } }
 
     // text layer
     const big = document.createElement('canvas');
@@ -68,17 +89,22 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     g.fillStyle = '#fff'; g.fillRect(0, 0, big.width, big.height);
     g.fillStyle = '#000'; g.font = fontString(fontPx); g.textBaseline = 'alphabetic';
     try { g.letterSpacing = `${state.spacing * SS}px`; } catch {}
-    const textX = (x0 + imgW + gap) * SS;
-    lines.forEach((l, i) => {
-      const boxTop = i * lineBox;
-      // centre each line on its own box using the font's overall ascent/descent
-      const full = ratio * fontPx;
-      const baseline = boxTop + (lineBox - full) / 2 + (m.actualBoundingBoxAscent / 100) * fontPx;
-      let x = textX;
-      if (state.align === 'center') x = textX + (textW * SS - widths[i]) / 2;
-      if (state.align === 'right') x = textX + (textW * SS - widths[i]);
-      g.fillText(l, x, baseline);
-    });
+    for (const q of pieces) {
+      if (q.kind !== 'text') continue;
+      const { lines, widths, w } = q.p;
+      const textX = q.x * SS;
+      // centre the block's lines vertically, each on its own line box
+      const offset = ((n - lines.length) * lineBox) / 2;
+      lines.forEach((l, i) => {
+        const boxTop = offset + i * lineBox;
+        const full = ratio * fontPx;
+        const baseline = boxTop + (lineBox - full) / 2 + (m.actualBoundingBoxAscent / 100) * fontPx;
+        let x = textX;
+        if (state.align === 'center') x = textX + (w * SS - widths[i]) / 2;
+        if (state.align === 'right') x = textX + (w * SS - widths[i]);
+        g.fillText(l, x, baseline);
+      });
+    }
     const small = document.createElement('canvas');
     small.width = W; small.height = H;
     const s = small.getContext('2d', { willReadFrequently: true });
@@ -93,7 +119,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       const ig = ic.getContext('2d', { willReadFrequently: true });
       ig.fillStyle = '#fff'; ig.fillRect(0, 0, W, H);
       ig.imageSmoothingQuality = 'high';
-      ig.drawImage(image, x0, 0, imgW, H);
+      ig.drawImage(image, imgX, 0, imgW, H);
       idata = ig.getImageData(0, 0, W, H).data;
     }
 
@@ -105,7 +131,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if (idata) {
       const gray = new Float32Array(W * H);
       for (let i = 0; i < W * H; i++) gray[i] = lum(idata, i * 4);
-      for (let y = 0; y < H; y++) for (let x = x0; x < x0 + imgW && x < W; x++) {
+      for (let y = 0; y < H; y++) for (let x = imgX; x < imgX + imgW && x < W; x++) {
         const i = y * W + x, old = gray[i], v = old < cut ? 0 : 255;
         if (v === 0) bits[(y + top) * W + x] = 1;
         if (state.dither) {
@@ -165,6 +191,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   function syncUI() {
     $('text').value = state.text;
+    $('before').value = state.before || '';
     document.querySelectorAll('[data-align]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === state.align)));
     document.querySelectorAll('[data-font]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.font === state.font)));
     $('bold').setAttribute('aria-pressed', String(state.bold));
@@ -177,6 +204,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   $('text').addEventListener('input', (e) => { state.text = e.target.value; commit(); });
+  $('before').addEventListener('input', (e) => { state.before = e.target.value; commit(); });
   document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => { state.align = b.dataset.align; syncUI(); commit(); }));
   $('fonts').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-font]'); if (!b) return;
@@ -191,10 +219,16 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   });
   for (const k of ['invert', 'frame', 'dither']) $(k).addEventListener('change', (e) => { state[k] = e.target.checked; commit(); });
 
-  function setImage(src) {
-    if (!src) { image = null; state.img = null; commit(); return; }
+  function showPicture(source) {
+    const has = !!state.img;
+    $('pic').hidden = !has;
+    if (has) { $('picThumb').src = state.img; if (source) $('picSource').textContent = source; }
+    $('imgLabel').textContent = has ? 'Replace with an upload' : 'Upload a picture';
+  }
+  function setImage(src, source = 'Uploaded picture') {
+    if (!src) { image = null; state.img = null; showPicture(); commit(); return; }
     const im = new Image();
-    im.onload = () => { image = im; state.img = src; commit(); };
+    im.onload = () => { image = im; state.img = src; showPicture(source); commit(); };
     im.onerror = () => status('That picture could not be read.', true);
     im.src = src;
   }
@@ -248,6 +282,54 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return new Response(stream).text();
   }
 
+  // ---- link options (see LINK-FORMAT.md) ----
+  const num = (v, lo, hi, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const flag = (v) => /^(1|true|yes|on)$/i.test(String(v));
+  function settingsFromParams(p) {
+    const o = {};
+    if ('before' in p) o.before = p.before;
+    if ('text' in p) o.text = p.text;
+    if ('font' in p) {
+      const f = FONTS.find(([name, label]) => [name, label].some((x) => x.toLowerCase() === p.font.toLowerCase()));
+      if (f) o.font = f[0];
+    }
+    if ('align' in p) { const a = p.align.toLowerCase(); o.align = a === 'centre' ? 'center' : ['left', 'center', 'right'].includes(a) ? a : 'center'; }
+    if ('bold' in p) o.bold = flag(p.bold);
+    if ('italic' in p) o.italic = flag(p.italic);
+    if ('size' in p) o.size = num(p.size, 40, 100, 100);
+    if ('spacing' in p) o.spacing = num(p.spacing, -2, 8, 0);
+    if ('pad' in p) o.pad = num(p.pad, 0, 40, defaults.pad);
+    if ('fixed' in p) o.fixed = num(p.fixed, 0, 300, 0);
+    if ('darkness' in p) o.threshold = num(p.darkness, 20, 80, 50);
+    if ('invert' in p) o.invert = flag(p.invert);
+    if ('border' in p) o.frame = flag(p.border);
+    if ('dither' in p) o.dither = flag(p.dither);
+    if ('copies' in p) $('copies').value = num(p.copies, 1, 20, 1) | 0;
+    return o;
+  }
+  function linkForState() {
+    const d = defaults, q = [];
+    const add = (k, v) => q.push(`${k}=${encodeURIComponent(v)}`);
+    if (state.img) add('png', state.img.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    if (state.before) add('before', state.before);
+    add('text', state.text);
+    if (state.font !== d.font) add('font', state.font);
+    if (state.align !== d.align) add('align', state.align);
+    if (state.bold !== d.bold) add('bold', state.bold ? 1 : 0);
+    if (state.italic) add('italic', 1);
+    if (state.size !== d.size) add('size', state.size);
+    if (state.spacing !== d.spacing) add('spacing', state.spacing);
+    if (state.pad !== d.pad) add('pad', state.pad);
+    if (state.fixed) add('fixed', state.fixed);
+    if (state.threshold !== d.threshold) add('darkness', state.threshold);
+    if (state.invert) add('invert', 1);
+    if (state.frame) add('border', 1);
+    if (state.dither) add('dither', 1);
+    const copies = parseInt($('copies').value, 10) || 1;
+    if (copies > 1) add('copies', copies);
+    return `${location.origin}${location.pathname}#${q.join('&')}`;
+  }
+
   async function importFromHash() {
     const raw = location.hash.slice(1);
     if (!raw) return;
@@ -257,17 +339,25 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (i < 1) continue;
       try { params[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { params[part.slice(0, i)] = part.slice(i + 1); }
     }
-    if (!('svg' in params || 'svg64' in params || 'svgz' in params || 'text' in params)) return;
+    const KEYS = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies'];
+    if (!KEYS.some((k) => k in params)) return;
     history.replaceState(null, '', location.pathname + location.search);
     try {
       const svg = 'svgz' in params ? await fromGzipBase64Url(params.svgz)
         : 'svg64' in params ? fromBase64Url(params.svg64) : params.svg;
-      state = { ...defaults, text: params.text ?? '', pad: 'pad' in params ? Number(params.pad) || 0 : defaults.pad };
+      state = { ...defaults, text: '', ...settingsFromParams(params) };
+      try { await document.fonts.load(fontString(40)); } catch {}
+      if (params.png && !svg) {
+        const png = 'data:image/png;base64,' + params.png.replace(/-/g, '+').replace(/_/g, '/');
+        await new Promise((r, j) => { const im = new Image(); im.onload = () => { image = im; state.img = png; r(); }; im.onerror = () => j(new Error('unreadable picture')); im.src = png; });
+        showPicture('Picture from a link');
+      } else
       if (svg) {
         const png = await rasterise(svgToDataUrl(svg));
         image = null; state.img = null;
         await new Promise((r) => { const im = new Image(); im.onload = () => { image = im; state.img = png; r(); }; im.src = png; });
-      } else { image = null; }
+        showPicture('Drawing from a link');
+      } else { image = null; showPicture(); }
       if (params.copies) $('copies').value = Math.min(20, Math.max(1, parseInt(params.copies, 10) || 1));
       syncUI(); commit();
       status('Label loaded from link. Check the preview, then press Print.');
@@ -277,12 +367,24 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
   addEventListener('hashchange', importFromHash);
   $('clearImg').addEventListener('click', () => { $('img').value = ''; setImage(null); });
+  $('copyLink').addEventListener('click', async () => {
+    const link = linkForState();
+    try { await navigator.clipboard.writeText(link); status('Link copied. Opening it loads this exact label.'); }
+    catch { status('Couldn’t copy automatically. Here’s the link: ' + link); }
+  });
+  $('newLabel').addEventListener('click', () => {
+    // keep the font and style choices, clear the content
+    state = { ...state, before: '', text: '', img: null, fixed: 0, invert: false, frame: false, dither: false };
+    image = null; $('img').value = ''; $('copies').value = 1;
+    syncUI(); showPicture(); commit(); status('');
+    $('text').focus();
+  });
 
   // ---------- saved labels ----------
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function renderSaved() {
     $('saved').innerHTML = saved.length
-      ? saved.map((s, i) => `<div class="item"><span style="font-family:'${esc(s.font)}'">${esc(s.text.replace(/\n/g, ' / ') || '(picture)')}</span><button data-use="${i}">Use</button><button data-del="${i}" aria-label="Delete">Delete</button></div>`).join('')
+      ? saved.map((s, i) => `<div class="item"><span style="font-family:'${esc(s.font)}'">${esc([s.before, s.text].filter(Boolean).join(' · ').replace(/\n/g, ' / ') || '(picture)')}</span><button data-use="${i}">Use</button><button data-del="${i}" aria-label="Delete">Delete</button></div>`).join('')
       : '<p class="empty">Labels you save appear here, ready to reprint.</p>';
   }
   $('save').addEventListener('click', () => {
@@ -291,7 +393,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   });
   $('saved').addEventListener('click', (e) => {
     const u = e.target.closest('[data-use]'), d = e.target.closest('[data-del]');
-    if (u) { state = { ...defaults, ...saved[+u.dataset.use] }; syncUI(); setImage(state.img); document.fonts.load(fontString(40)).then(commit, commit); }
+    if (u) { state = { ...defaults, ...saved[+u.dataset.use] }; syncUI(); setImage(state.img, 'Picture from saved label'); document.fonts.load(fontString(40)).then(commit, commit); }
     if (d) { saved.splice(+d.dataset.del, 1); store('lt.saved', saved); renderSaved(); }
   });
 
@@ -390,7 +492,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- boot ----------
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   syncUI(); renderSaved(); checkSupport();
-  if (state.img) setImage(state.img);
+  if (state.img) setImage(state.img, 'Picture');
   draw();
   importFromHash();
   document.fonts.ready.then(() => document.fonts.load(fontString(40))).then(redraw, redraw);

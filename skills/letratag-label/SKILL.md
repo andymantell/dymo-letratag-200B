@@ -25,13 +25,20 @@ Always build the link by running this code, because it gives the shortest link a
 ```python
 import base64, gzip
 svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W 30">…</svg>'''
+from urllib.parse import quote
 link = "https://andymantell.github.io/dymo-letratag-200B/#svgz=" + base64.urlsafe_b64encode(gzip.compress(svg.encode())).decode().rstrip("=")
+link += "&text=" + quote("Surf club")   # optional extras, URL-encoded
 print(link)
 ```
 
 Only if code execution is unavailable, write the link as `…/#svg=` followed by the SVG percent-encoded by hand. Encode at least these characters: space `%20`, `<` `%3C`, `>` `%3E`, `"` `%22`, `#` `%23`, `&` `%26`, `%` `%25`, `=` `%3D`, `/` `%2F`, `:` `%3A`. Use `#000` for colours (`%23000`), or write `black` to avoid the `#`.
 
-Optional extras can be added to the link: `&copies=N` and `&pad=MM` (the blank margin at each end, default 4 mm).
+Add any of these options to the link, each as `&key=value` with the value URL-encoded:
+- `before=` and `text=` for text before and after the picture. The app sets real text in a proper font and sizes it to fill the height, so prefer these to `<text>` inside the SVG when the label has words.
+- `font=` (Inter, Oswald, Roboto Condensed, Archivo Black, Silkscreen, Space Mono, Libre Baskerville, Pacifico, Caveat or Hanken Grotesk), `bold=1/0`, `italic=1`, `align=left|center|right`
+- `invert=1` for white on black, `border=1`, `fixed=MM` for a fixed length, `pad=MM` for the end margins (default 4), `copies=N`
+
+The full list is in LINK-FORMAT.md in the repo.
 
 ## Reply
 

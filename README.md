@@ -6,14 +6,15 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 
 ## Features
 
-- Up to three lines of text, ten fonts, bold, italic, alignment, letter spacing and size
+- Text before and after a picture, each up to three lines, with ten fonts, bold, italic, alignment, letter spacing and size
 - A dot-for-dot preview of exactly what goes to the print head
-- Pictures and logos, with optional dithering for photos
+- Pictures and logos, with optional dithering for photos. The current picture is shown with a Remove button
+- A New label button that clears the content
 - White-on-black and border options, fixed length and end margins
 - Saved labels for quick reprints
 - Multiple copies
 - Works offline once installed
-- Opens labels from a link, so a Claude chat can draw a label and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md)
+- **Copy link** shares the exact label, and any link can carry every option. Labels open from a link, so a Claude chat can draw a label and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md)
 
 ## Requirements
 

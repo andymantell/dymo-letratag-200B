@@ -4,19 +4,40 @@ The app can load a label from its URL, so another tool (or a Claude chat) can de
 The payload goes in the `#` fragment, so it is never sent to a server.
 
 ```
-https://andymantell.github.io/dymo-letratag-200B/#svg=<data>[&text=<text>][&copies=<n>][&pad=<mm>]
+https://andymantell.github.io/dymo-letratag-200B/#key=value&key=value…
 ```
+
+Every value must be URL-encoded. Any key can be left out. A link resets the label to the defaults first, then applies the keys it carries. **Copy link** in the app builds a link for the current label.
+
+**Picture** (use at most one)
 
 | Key | Value |
 |---|---|
-| `svg` | The SVG, URL-encoded (`encodeURIComponent`). |
-| `svg64` | The SVG as UTF-8, then base64url, with or without padding. |
-| `svgz` | The SVG gzipped, then base64url. This gives the shortest links. |
-| `text` | Optional. URL-encoded text placed after the picture, in the app's current font. |
-| `copies` | Optional. A number of copies from 1 to 20. |
-| `pad` | Optional. The blank margin at each end in mm. The default is 4. |
+| `svgz` | An SVG, gzipped, then base64url. This gives the shortest links and is the best choice for drawings. |
+| `svg64` | An SVG as UTF-8, then base64url. |
+| `svg` | An SVG, URL-encoded. |
+| `png` | A PNG, base64url. **Copy link** uses this for uploaded pictures. |
 
-Use only one of `svg`, `svg64` or `svgz`. Encode every value, because `&` and `#` inside the SVG would break the link otherwise.
+**Text and options**
+
+| Key | Value | Default |
+|---|---|---|
+| `before` | Text before the picture. Use `%0A` for a new line, up to 3 lines. | none |
+| `text` | Text after the picture, or the only text. Up to 3 lines. | none |
+| `font` | `Inter`, `Hanken Grotesk`, `Roboto Condensed`, `Oswald`, `Archivo Black`, `Silkscreen`, `Space Mono`, `Libre Baskerville`, `Pacifico` or `Caveat`. The button labels also work (`pixel`, `mono`, `heavy`, `script` and so on). Case doesn't matter. | `Inter` |
+| `align` | `left`, `center` (or `centre`), or `right` | `center` |
+| `bold` | `1` or `0` | `1` |
+| `italic` | `1` or `0` | `0` |
+| `size` | Text size as a percentage of the full height, 40 to 100 | `100` |
+| `spacing` | Letter spacing in dots, -2 to 8 | `0` |
+| `pad` | Blank margin at each end in mm, 0 to 40 | `4` |
+| `fixed` | Fixed label length in mm, where 0 means fit the content | `0` |
+| `darkness` | Ink threshold from 20 to 80. Higher makes grey print black. | `50` |
+| `invert` | `1` for white on black | `0` |
+| `border` | `1` for a border | `0` |
+| `dither` | `1` to dither the picture (for photos) | `0` |
+| `copies` | 1 to 20 | `1` |
+
 When the app opens the link, it loads the label, clears the fragment and shows the preview. Nothing prints until you press **Print**.
 
 ## Drawing rules
