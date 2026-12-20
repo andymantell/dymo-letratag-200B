@@ -38,7 +38,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .stage button:not(.primary){background:#38383b;border-color:#4a4a4e;color:#fff}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#77777a;margin-right:8px;vertical-align:middle}
 .dot.on{background:#5fd38a}
-#status{color:#e8e8e3;min-height:1.5em}
+#status{color:#e8e8e3;min-height:1.5em;overflow-wrap:anywhere}
 main{max-width:1240px;margin:0 auto;padding:24px 16px 48px;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:24px}
 @media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
 section{background:var(--plane);border-radius:12px;padding:18px}
@@ -166,7 +166,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
   <div class="side">
     <section>
       <h2>Saved labels</h2>
-      <div class="row" style="margin-top:0"><button id="save">Save this label</button></div>
+      <div class="row" style="margin-top:0"><button id="save">Save this label</button><button id="copyLink">Copy link</button></div>
       <div class="saved" id="saved"></div>
     </section>
 

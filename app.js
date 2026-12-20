@@ -282,6 +282,54 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return new Response(stream).text();
   }
 
+  // ---- link options (see LINK-FORMAT.md) ----
+  const num = (v, lo, hi, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const flag = (v) => /^(1|true|yes|on)$/i.test(String(v));
+  function settingsFromParams(p) {
+    const o = {};
+    if ('before' in p) o.before = p.before;
+    if ('text' in p) o.text = p.text;
+    if ('font' in p) {
+      const f = FONTS.find(([name, label]) => [name, label].some((x) => x.toLowerCase() === p.font.toLowerCase()));
+      if (f) o.font = f[0];
+    }
+    if ('align' in p) { const a = p.align.toLowerCase(); o.align = a === 'centre' ? 'center' : ['left', 'center', 'right'].includes(a) ? a : 'center'; }
+    if ('bold' in p) o.bold = flag(p.bold);
+    if ('italic' in p) o.italic = flag(p.italic);
+    if ('size' in p) o.size = num(p.size, 40, 100, 100);
+    if ('spacing' in p) o.spacing = num(p.spacing, -2, 8, 0);
+    if ('pad' in p) o.pad = num(p.pad, 0, 40, defaults.pad);
+    if ('fixed' in p) o.fixed = num(p.fixed, 0, 300, 0);
+    if ('darkness' in p) o.threshold = num(p.darkness, 20, 80, 50);
+    if ('invert' in p) o.invert = flag(p.invert);
+    if ('border' in p) o.frame = flag(p.border);
+    if ('dither' in p) o.dither = flag(p.dither);
+    if ('copies' in p) $('copies').value = num(p.copies, 1, 20, 1) | 0;
+    return o;
+  }
+  function linkForState() {
+    const d = defaults, q = [];
+    const add = (k, v) => q.push(`${k}=${encodeURIComponent(v)}`);
+    if (state.img) add('png', state.img.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    if (state.before) add('before', state.before);
+    add('text', state.text);
+    if (state.font !== d.font) add('font', state.font);
+    if (state.align !== d.align) add('align', state.align);
+    if (state.bold !== d.bold) add('bold', state.bold ? 1 : 0);
+    if (state.italic) add('italic', 1);
+    if (state.size !== d.size) add('size', state.size);
+    if (state.spacing !== d.spacing) add('spacing', state.spacing);
+    if (state.pad !== d.pad) add('pad', state.pad);
+    if (state.fixed) add('fixed', state.fixed);
+    if (state.threshold !== d.threshold) add('darkness', state.threshold);
+    if (state.invert) add('invert', 1);
+    if (state.frame) add('border', 1);
+    if (state.dither) add('dither', 1);
+    const copies = parseInt($('copies').value, 10) || 1;
+    if (copies > 1) add('copies', copies);
+    return `${location.origin}${location.pathname}#${q.join('&')}`;
+  }
+
   async function importFromHash() {
     const raw = location.hash.slice(1);
     if (!raw) return;
@@ -291,12 +339,19 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (i < 1) continue;
       try { params[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { params[part.slice(0, i)] = part.slice(i + 1); }
     }
-    if (!('svg' in params || 'svg64' in params || 'svgz' in params || 'text' in params || 'before' in params)) return;
+    const KEYS = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies'];
+    if (!KEYS.some((k) => k in params)) return;
     history.replaceState(null, '', location.pathname + location.search);
     try {
       const svg = 'svgz' in params ? await fromGzipBase64Url(params.svgz)
         : 'svg64' in params ? fromBase64Url(params.svg64) : params.svg;
-      state = { ...defaults, before: params.before ?? '', text: params.text ?? '', pad: 'pad' in params ? Number(params.pad) || 0 : defaults.pad };
+      state = { ...defaults, text: '', ...settingsFromParams(params) };
+      try { await document.fonts.load(fontString(40)); } catch {}
+      if (params.png && !svg) {
+        const png = 'data:image/png;base64,' + params.png.replace(/-/g, '+').replace(/_/g, '/');
+        await new Promise((r, j) => { const im = new Image(); im.onload = () => { image = im; state.img = png; r(); }; im.onerror = () => j(new Error('unreadable picture')); im.src = png; });
+        showPicture('Picture from a link');
+      } else
       if (svg) {
         const png = await rasterise(svgToDataUrl(svg));
         image = null; state.img = null;
@@ -312,6 +367,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
   addEventListener('hashchange', importFromHash);
   $('clearImg').addEventListener('click', () => { $('img').value = ''; setImage(null); });
+  $('copyLink').addEventListener('click', async () => {
+    const link = linkForState();
+    try { await navigator.clipboard.writeText(link); status('Link copied. Opening it loads this exact label.'); }
+    catch { status('Couldn’t copy automatically. Here’s the link: ' + link); }
+  });
   $('newLabel').addEventListener('click', () => {
     // keep the font and style choices, clear the content
     state = { ...state, before: '', text: '', img: null, fixed: 0, invert: false, frame: false, dither: false };
