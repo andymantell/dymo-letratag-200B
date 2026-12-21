@@ -3,7 +3,7 @@
 // installs a new worker. The new worker waits until the page asks it to take over
 // (the "Update" button), so an open label is never swapped out from under you.
 const VERSION = 'dev';
-const APP = ['./', './index.html', './app.js', './protocol.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './llms.txt'];
+const APP = ['./', './index.html', './app.js', './protocol.js', './codes.js', './vendor/qrcode.mjs', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './llms.txt'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(APP.map((u) => new Request(u, { cache: 'reload' })))));
