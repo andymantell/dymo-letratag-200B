@@ -266,6 +266,39 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     select(+b.dataset.part);
   });
 
+  // Chips can be dragged to reorder too: the part jumps to the slot of whichever chip the finger is over.
+  let chipPress = null;
+  $('chips').addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-part]'); if (!b || e.button > 0) return;
+    chipPress = { id: +b.dataset.part, x0: e.clientX, y0: e.clientY, moved: false };
+    $('chips').setPointerCapture(e.pointerId);
+  });
+  $('chips').addEventListener('pointermove', (e) => {
+    if (!chipPress) return;
+    if (!chipPress.moved && Math.hypot(e.clientX - chipPress.x0, e.clientY - chipPress.y0) < 8) return;
+    if (!chipPress.moved) { chipPress.moved = true; if (selectedId !== chipPress.id) select(chipPress.id); $('chips').classList.add('dragging'); }
+    const over = [...$('chips').querySelectorAll('[data-part]')].find((c) => {
+      const r = c.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4;
+    });
+    if (!over || +over.dataset.part === chipPress.id) return;
+    const from = label.parts.findIndex((p) => p.id === chipPress.id);
+    const to = label.parts.findIndex((p) => p.id === +over.dataset.part);
+    const [part] = label.parts.splice(from, 1);
+    label.parts.splice(to, 0, part);
+    commit();
+  });
+  const endChip = (e) => {
+    if (!chipPress) return;
+    // a drag shouldn't also count as a tap
+    if (chipPress.moved) { const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; $('chips').addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => $('chips').removeEventListener('click', stop, { capture: true }), 0); }
+    // pointer capture makes the click land on the row, not the chip, so a tap selects here
+    else if (e.type === 'pointerup') select(chipPress.id);
+    chipPress = null; $('chips').classList.remove('dragging');
+  };
+  $('chips').addEventListener('pointerup', endChip);
+  $('chips').addEventListener('pointercancel', endChip);
+
   function select(id) {
     selectedId = id;
     renderEditor(); redraw();
