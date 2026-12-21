@@ -924,6 +924,45 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     catch { status(link ? `Couldn’t copy automatically. Here’s the link: ${link}` : 'Couldn’t make a link for this label.', !link); }
   });
 
+  // Send: the phone's share sheet, with the label's link.
+  if (navigator.share) $('shareLink').hidden = false;
+  $('shareLink').addEventListener('click', async () => {
+    try {
+      const link = await linkForLabel();
+      await navigator.share({ title: label.parts.map(partName).join(' · ') || 'Label', url: link });
+    } catch (err) { if (err.name !== 'AbortError') status(`Couldn’t share: ${err.message}`, true); }
+  });
+
+  // Receive: another app shared a picture, text or a web address to this one (see sw.js).
+  // A picture becomes a picture label; a web address a QR code (text if too long); text a text label.
+  async function importShared() {
+    if (!new URLSearchParams(location.search).has('shared') || !('caches' in window)) return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    const c = await caches.open('shared');
+    const [imgRes, textRes] = await Promise.all([c.match('./shared-image'), c.match('./shared-text')]);
+    await Promise.all([c.delete('./shared-image'), c.delete('./shared-text')]);
+    const t = textRes ? await textRes.json().catch(() => ({})) : {};
+    const words = [t.title, t.text].filter(Boolean).join(' ').trim();
+    const address = t.url || (words.match(/https?:\/\/\S+/) || [])[0] || '';
+    // a link to this app opens that label
+    if (address.startsWith(location.origin + location.pathname) && address.includes('#')) { location.hash = address.slice(address.indexOf('#')); return; }
+    const parts = [];
+    if (imgRes) {
+      try {
+        const blob = await imgRes.blob();
+        const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+        parts.push(imagePart({ src: await rasterise(src) }));
+      } catch { status('That picture could not be read.', true); }
+    }
+    if (address) {
+      let fits = true;
+      try { qr(address); } catch { fits = false; }
+      parts.push(fits ? codePart({ kind: 'qr', data: address }) : textPart({ text: address }));
+    } else if (words && !imgRes) parts.push(textPart({ text: words.slice(0, 200) }));
+    if (!parts.length) return;
+    setLabel({ ...labelDefaults, parts }, 'Made a label from what you shared. Check the preview, then press Print.');
+  }
+
   // ---------- saved labels ----------
   function renderSaved() {
     $('saved').innerHTML = saved.length
@@ -1214,6 +1253,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   });
   syncLabelUI(); renderEditor(); renderSaved(); checkSupport();
   draw();
+  remember(); // the label you had open is the first undo step, so a link or a share can be undone
   importFromHash();
+  importShared();
   document.fonts.ready.then(redraw, redraw);
 }

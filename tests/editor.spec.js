@@ -67,7 +67,7 @@ test('saves a label and reloads it from the list', async ({ page }) => {
 
 test('undo and redo step through changes', async ({ page }) => {
   await openLabel(page, { parts: [{ text: 'One' }] });
-  await expect(page.locator('#undo')).toBeDisabled();
+  await expect(page.locator('#undo')).toBeEnabled(); // opening a link can be undone too
   await page.click('#addText');
   await page.fill('#partText', 'Two');
   await page.waitForTimeout(800);
@@ -78,7 +78,6 @@ test('undo and redo step through changes', async ({ page }) => {
   await expect(page.locator('[data-effect="none"]')).toHaveAttribute('aria-pressed', 'true');
   await page.click('#undo'); // added text
   await expect.poll(() => chipNames(page)).toEqual(['One']);
-  await expect(page.locator('#undo')).toBeDisabled();
 
   await page.click('#redo');
   await expect.poll(() => chipNames(page)).toEqual(['One', 'Two']);
