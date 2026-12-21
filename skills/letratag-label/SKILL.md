@@ -40,7 +40,7 @@ link = "https://andymantell.github.io/dymo-letratag-200B/#labelz=" + b64(gzip.co
 print(link)
 ```
 
-Text part options are `font` (Inter, Hanken Grotesk, Roboto Condensed, Oswald, Archivo Black, Silkscreen, Space Mono, Libre Baskerville, Pacifico or Caveat), `bold`, `italic`, `size` (40 to 100, percent of the height), `spacing`, `invert` (white on black for that part only) and `effect` (none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), bolder, thinner, underline, strike, frame, mirror, flip (upside down)). Picture parts take `size`, `dither`, `invert` and `effect`. The full reference is LINK-FORMAT.md in the repo.
+Text part options are `font` (Inter, Hanken Grotesk, Roboto Condensed, Oswald, Archivo Black, Silkscreen, Space Mono, Libre Baskerville, Pacifico or Caveat), `bold`, `italic`, `size` (40 to 100, percent of the height), `spacing`, `invert` (white on black for that part only) and `effect` (none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), bolder, thinner, underline, strike, frame, mirror, flip (upside down)), and `valign` (top, middle or bottom, for size under 100). Picture parts take `size`, `dither`, `invert`, `effect` and `valign`. The full reference is LINK-FORMAT.md in the repo.
 
 Only if code execution is unavailable, write `#label=` followed by the JSON percent-encoded by hand. Use `"svg": "<svg…>"` for pictures, with single quotes inside the SVG.
 

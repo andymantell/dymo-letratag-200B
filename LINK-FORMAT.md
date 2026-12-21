@@ -42,6 +42,7 @@ Opening a link replaces the current label. Nothing prints until you press **Prin
 | `spacing` | Letter spacing in dots, -2 to 8 | 0 |
 | `invert` | true for this part only in white on black | false |
 | `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), bolder, thinner, underline, strike, frame, mirror, flip (upside down) | none |
+| `valign` | Vertical position when `size` is under 100: top, middle or bottom | middle |
 
 **Picture part.** Give exactly one of `svgz` (gzipped then base64url), `svg64` (base64url), `svg` (the SVG text) or `png` (base64url).
 
@@ -51,6 +52,7 @@ Opening a link replaces the current label. Nothing prints until you press **Prin
 | `dither` | true for photos | false |
 | `invert` | true for this part only in white on black | false |
 | `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), bolder, thinner, underline, strike, frame, mirror, flip (upside down) | none |
+| `valign` | Vertical position when `size` is under 100: top, middle or bottom | middle |
 
 **Whole label**
 

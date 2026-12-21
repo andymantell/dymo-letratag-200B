@@ -23,8 +23,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- model ----------
   // A label is a row of parts (text or picture) plus whole-label options.
   let nextId = 1;
-  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', ...o });
-  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', ...o });
+  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', valign: 'middle', ...o });
+  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', valign: 'middle', ...o });
   const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false };
   const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
@@ -199,6 +199,13 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     { id: 'mirror', name: 'Mirror', f: (r) => mapBits(r, (x, y) => ink(r, r.w - 1 - x, y)) },
     { id: 'flip', name: 'Upside down', f: (r) => mapBits(r, (x, y) => ink(r, r.w - 1 - x, H - 1 - y)) },
   ];
+  // Move a part's ink to the top or bottom of the tape (for parts smaller than 100%).
+  function alignRows(r, v, margin) {
+    let top = H, bottom = -1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < r.w; x++) if (r.bits[y * r.w + x]) { top = Math.min(top, y); bottom = y; break; }
+    if (bottom < 0) return r;
+    return shiftRows(r, v === 'top' ? margin - top : H - 1 - margin - bottom);
+  }
   const findEffect = (id) => EFFECTS.find((e) => e.id === String(id || '').toLowerCase());
 
   // White on black for one part: a solid block with a little margin either side.
@@ -221,6 +228,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const q = room ? { ...p, size: p.size * (H - room) / H } : p;
     let r = q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
     if (fx?.f && r.w) r = fx.f(r);
+    if (r.w && p.valign && p.valign !== 'middle') r = alignRows(r, p.valign, p.invert ? 2 : 0);
     if (p.invert && r.w) r = invertBox(r);
     cache.set(p.id, { key, r });
     return r;
@@ -397,6 +405,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   $('preview').addEventListener('pointercancel', endPress);
 
   // ---------- selected-part editor ----------
+  const valignButtons = (p) => [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']].map(([v, n]) =>
+    `<button data-valign="${v}" aria-pressed="${(p.valign || 'middle') === v}" ${p.size >= 100 ? 'disabled' : ''}>${n}</button>`).join('');
   const effectButtons = (p) => EFFECTS.map((e) => `<button data-effect="${e.id}" aria-pressed="${(p.effect || 'none') === e.id}">${e.name}</button>`).join('');
   const fontButtons = (p) => FONTS.map(([f, l]) => `<button data-font="${f}" style="font-family:'${f}'" aria-pressed="${p.font === f}">${l}</button>`).join('');
   function renderEditor() {
@@ -421,6 +431,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         </div>
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
+          <div><label>Vertical position</label><div class="seg" role="group" aria-label="Vertical position">${valignButtons(p)}</div></div>
           <div><label for="partSpacing">Letter spacing ${p.spacing}</label><input id="partSpacing" type="range" min="-2" max="8" step="0.5" value="${p.spacing}"></div>
           <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
@@ -435,6 +446,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
           <button data-act="replace">Replace picture</button></div>
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
+          <div><label>Vertical position</label><div class="seg" role="group" aria-label="Vertical position">${valignButtons(p)}</div></div>
           <label class="check"><input type="checkbox" id="partDither" ${p.dither ? 'checked' : ''}> Dither (for photos)</label>
           <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
@@ -448,7 +460,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   editor.addEventListener('input', (e) => {
     const p = selected(); if (!p) return;
     if (e.target.id === 'partText') { p.text = e.target.value; commit(); }
-    if (e.target.id === 'partSize') { p.size = +e.target.value; e.target.previousElementSibling.textContent = `Size ${p.size}%`; commit(); }
+    if (e.target.id === 'partSize') { p.size = +e.target.value; e.target.previousElementSibling.textContent = `Size ${p.size}%`; editor.querySelectorAll('[data-valign]').forEach((b) => { b.disabled = p.size >= 100; }); commit(); }
     if (e.target.id === 'partSpacing') { p.spacing = +e.target.value; e.target.previousElementSibling.textContent = `Letter spacing ${p.spacing}`; commit(); }
   });
   editor.addEventListener('change', (e) => {
@@ -459,6 +471,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   editor.addEventListener('click', (e) => {
     const p = selected(); if (!p) return;
     const f = e.target.closest('[data-font]');
+    const vb = e.target.closest('[data-valign]');
+    if (vb) { p.valign = vb.dataset.valign; editor.querySelectorAll('[data-valign]').forEach((b) => b.setAttribute('aria-pressed', String(b === vb))); commit(); return; }
     const fxb = e.target.closest('[data-effect]');
     if (fxb) { p.effect = fxb.dataset.effect; editor.querySelectorAll('[data-effect]').forEach((b) => b.setAttribute('aria-pressed', String(b === fxb))); commit(); return; }
     if (f) { p.font = f.dataset.font; editor.querySelectorAll('[data-font]').forEach((b) => b.setAttribute('aria-pressed', String(b === f))); commit(); return; }
@@ -477,14 +491,16 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   // ---------- whole-label options ----------
   function syncLabelUI() {
-    document.querySelectorAll('[data-align]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.align === label.align)));
+    const fits = !(label.fixed > 0);
+    document.querySelectorAll('[data-align]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.align === label.align)); b.disabled = fits; });
+    $('alignNote').hidden = !fits;
     for (const k of ['gap', 'pad', 'fixed', 'threshold']) $(k).value = label[k];
     for (const k of ['invert', 'frame']) $(k).checked = label[k];
     $('thresholdV').textContent = `${label.threshold}%`;
   }
   document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => { label.align = b.dataset.align; syncLabelUI(); commit(); }));
   for (const k of ['gap', 'pad', 'fixed', 'threshold']) $(k).addEventListener('input', (e) => {
-    const v = parseFloat(e.target.value); label[k] = Number.isFinite(v) ? v : labelDefaults[k]; $('thresholdV').textContent = `${label.threshold}%`; commit();
+    const v = parseFloat(e.target.value); label[k] = Number.isFinite(v) ? v : labelDefaults[k]; $('thresholdV').textContent = `${label.threshold}%`; if (k === 'fixed') syncLabelUI(); commit();
   });
   for (const k of ['invert', 'frame']) $(k).addEventListener('change', (e) => { label[k] = e.target.checked; commit(); });
 
@@ -578,6 +594,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('spacing' in o) t.spacing = num(o.spacing, -2, 8, 0);
     if ('invert' in o) t.invert = flag(o.invert);
     if ('effect' in o && findEffect(o.effect)) t.effect = findEffect(o.effect).id;
+    if ('valign' in o && ['top', 'middle', 'bottom'].includes(String(o.valign).toLowerCase())) t.valign = String(o.valign).toLowerCase();
     return t;
   }
   async function pictureFrom(o) {
@@ -595,7 +612,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (p && typeof p.text === 'string') l.parts.push(textPart({ ...textOptions(p), text: p.text }));
       else if (p) {
         const src = await pictureFrom(p);
-        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none' }));
+        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none', valign: textOptions(p).valign || 'middle' }));
       }
     }
     return l;
@@ -614,8 +631,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   async function linkForLabel() {
     const j = { parts: label.parts.map((p) => (p.type === 'text'
-      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }) }
-      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }) })) };
+      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
+      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
     if (label.frame) j.border = true;
     if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;
@@ -633,7 +650,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (i < 1) continue;
       try { q[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { q[part.slice(0, i)] = part.slice(i + 1); }
     }
-    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies', 'effect'];
+    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies', 'effect', 'valign'];
     const isJSON = 'label' in q || 'labelz' in q || 'label64' in q;
     if (!isJSON && !FLAT.some((k) => k in q)) return;
     history.replaceState(null, '', location.pathname + location.search);
