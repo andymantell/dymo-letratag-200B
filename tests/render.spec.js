@@ -31,6 +31,22 @@ test('removed effects in old links fall back to solid', async ({ page }) => {
   expect(inkCount(await render(page, text({ effect: 'bolder' })))).toBe(solid);
 });
 
+test('gradient fills fade towards the compass direction', async ({ page }) => {
+  const solid = await render(page, text());
+  const half = (job, side) => { let n = 0; const mid = job.width / 2; for (let x = 0; x < job.width; x++) for (let y = 1; y <= 30; y++) if ((x < mid) === (side === 'left')) n += job.pixel(x, y); return n; };
+  for (const effect of ['fade', 'halftone', 'lines', 'speckle']) {
+    const east = await render(page, text({ effect, dir: 90 }));
+    const west = await render(page, text({ effect, dir: 'w' }));
+    expect(inkCount(east), effect).toBeLessThan(inkCount(solid));
+    // fading east keeps the left darker, fading west keeps the right darker
+    expect(half(east, 'left') / half(solid, 'left'), effect).toBeGreaterThan(half(east, 'right') / half(solid, 'right'));
+    expect(half(west, 'right') / half(solid, 'right'), effect).toBeGreaterThan(half(west, 'left') / half(solid, 'left'));
+  }
+  // fading south keeps the top rows darker than the bottom rows
+  const south = await render(page, { parts: [{ svg: circle(15), effect: 'fade', dir: 180 }] });
+  expect(inkCount(south, [1, 12])).toBeGreaterThan(inkCount(south, [19, 31]));
+});
+
 test('effects also apply to pictures', async ({ page }) => {
   const solid = inkCount(await render(page, { parts: [{ svg: circle() }] }));
   const outline = inkCount(await render(page, { parts: [{ svg: circle(), effect: 'outline' }] }));

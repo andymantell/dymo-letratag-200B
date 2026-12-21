@@ -89,6 +89,11 @@ input[type=range]{width:100%;accent-color:var(--ink);min-height:32px}
 .effects{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}
 .effects button{background:var(--bg);font-weight:600}
 .effects button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-3px}
+.compass-wrap{margin-top:14px}
+.compass{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px);gap:4px;width:max-content;padding:6px;border-radius:50%;background:var(--bg);border:1px solid var(--line)}
+.compass button{min-height:0;padding:0;border-radius:50%;background:transparent;border-color:transparent;font-size:20px}
+.compass button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.compass .hub{align-self:center;justify-self:center;width:10px;height:10px;border-radius:50%;background:var(--ink)}
 .saved{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .saved .item{display:flex;gap:8px;align-items:center;background:var(--bg);border-radius:8px;padding:6px 6px 6px 12px}
 .saved .item span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
