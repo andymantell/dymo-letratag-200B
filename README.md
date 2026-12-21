@@ -38,3 +38,22 @@ The deploy workflow stamps `sw.js` with the commit id, so every deploy offers th
 
 
 It has no build step. Serve the folder over HTTP, for example with `python3 -m http.server`, and open `http://localhost:8000` in Chrome. Web Bluetooth works on localhost and HTTPS only.
+
+### Tests
+
+The tests use Playwright and run on every pull request and push to main (`.github/workflows/tests.yml`).
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+```
+
+They start a local server on port 4173 themselves. To use a Chrome you already have, set `CHROME_PATH=/path/to/chrome`.
+
+- `protocol.spec.js`: byte layout of the print job (header, columns, chunks).
+- `print.spec.js`: printing through a fake LetraTag that records every Bluetooth packet. It checks 240-byte chunks, the 30 printable rows, column doubling and fine detail, copies, and error replies.
+- `render.spec.js`: decodes the printed bitmap to check text height, every effect, vertical position, invert layers and emoji.
+- `editor.spec.js`, `drag.spec.js`, `links.spec.js`, `ui.spec.js`: the editor, dragging (mouse and touch), every link format with a Copy link round trip, and the page UI. The editor, drag and UI tests also run at phone size with touch.
+
+New features come with tests.
