@@ -37,6 +37,10 @@ If you can't run code, use `#label=` followed by the JSON percent-encoded, for e
 - Picture part: one of `svgz` (gzip + base64url SVG), `svg64` (base64url SVG), `svg` (raw SVG text) or `png` (base64url PNG). Options: `size` (40-100), `dither` (true for photos), `invert`, `effect` (same list as text), `valign`.
 - Whole label: `align` (left, center, right; only matters with `fixed`), `gap` (dots between parts), `pad` (dots at each end), `fixed` (fixed length in mm, 0 = fit), `invert` (whole label white on black; combines with each part's invert), `border`, `copies`.
 
+## Dates and numbers
+
+Text can contain `{date}` (today), `{date+3d}` / `{date+2w}` / `{date+6m}` / `{date+1y}` (from today) and `{n}` (a number that goes up for each copy). They are filled in at print time. Whole-label `dates` picks the style (`d mon y`, `d mon`, `dow d mon`, `dd/mm/yy`, `mon y`, `y-mm-dd`) and `number` the next number. Example freezer label: `{"parts":[{"text":"Chilli\nUse by {date+3m}"}],"dates":"d mon y"}`.
+
 ## Drawing pictures
 
 - SVG with `viewBox="0 0 W 30"`. 1 unit = 1 printer dot. The printable height is 30 dots (about 4 mm); 8 units is about 1 mm of tape.

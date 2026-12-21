@@ -91,6 +91,10 @@ input[type=range]{width:100%;accent-color:var(--ink);min-height:32px}
 .effects button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-3px}
 .compass-wrap{margin-top:14px}
 .undo-redo{display:inline-flex;gap:8px;margin-left:auto}
+.inserts button{min-height:40px;padding:0 12px;font-size:15px}
+.datein{display:inline-flex;gap:4px;align-items:center}
+.datein input{width:64px;min-height:40px}.datein select{width:auto;min-height:40px}
+.freezer{margin-top:8px}.freezer summary{min-height:36px;font-weight:600;font-size:15px}.freezer p{margin:4px 0 0;font-size:14px;line-height:1.45}
 .compass{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px);gap:4px;width:max-content;padding:6px;border-radius:50%;background:var(--bg);border:1px solid var(--line)}
 .compass button{min-height:0;padding:0;border-radius:50%;background:transparent;border-color:transparent;font-size:20px}
 .compass button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -220,6 +224,12 @@ button.danger{color:var(--bad)}
         <div><label for="threshold" title="How dark a grey has to be to print as black. Higher makes lines bolder.">Grey cut-off <span id="thresholdV"></span></label><input id="threshold" type="range" min="20" max="80" value="50"><span class="note" style="display:block;font-size:13px">Higher makes greys and thin edges print black.</span></div>
         <label class="check"><input type="checkbox" id="invert"> White on black</label>
         <label class="check"><input type="checkbox" id="frame"> Border</label>
+      </div>
+      <div class="grid">
+        <div><label for="dates">Date style</label><select id="dates">
+          <option value="d mon y">21 Dec 2026</option><option value="d mon">21 Dec</option><option value="dow d mon">Mon 21 Dec</option>
+          <option value="dd/mm/yy">21/12/26</option><option value="mon y">Dec 2026</option><option value="y-mm-dd">2026-12-21</option></select></div>
+        <div><label for="counter">Next number</label><input id="counter" type="number" min="0" max="999999" step="1" value="1"></div>
       </div>
     </section>
   </div>
