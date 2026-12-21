@@ -27,7 +27,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
   const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
   const codePart = (o = {}) => ({ id: nextId++, type: 'code', kind: 'qr', data: '', invert: false, ...o });
-  const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false, dates: 'd mon y', counter: 1 };
+  const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false, dates: 'd mon y', counter: 1, batch: '' };
   const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
   // Older versions stored { before, text, img, font, ... }; convert those.
@@ -118,12 +118,16 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return r;
   }
   let printNumber = null; // the number for {n} while printing numbered copies
-  const hasTokens = (t) => /\{(date|n)\b/i.test(t || '');
+  let printLine = null;   // the list line for {line} while batch printing
+  const batchLines = () => String(label.batch || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const usesLine = () => label.parts.some((p) => p.type === 'text' && /\{line\}/i.test(p.text || ''));
+  const hasTokens = (t) => /\{(date|n|line)\b/i.test(t || '');
   function fillTokens(t) {
     const fmt = DATE_FORMATS[label.dates] || DATE_FORMATS['d mon y'];
     return String(t || '')
       .replace(/\{date(?:\s*([+-])\s*(\d+)\s*([dwmy]))?\}/gi, (_, sign, n, unit) => fmt(n ? addTime(today(), (sign === '-' ? -1 : 1) * +n, unit.toLowerCase()) : today()))
-      .replace(/\{n\}/gi, () => String(printNumber ?? label.counter ?? 1));
+      .replace(/\{n\}/gi, () => String(printNumber ?? label.counter ?? 1))
+      .replace(/\{line\}/gi, () => printLine ?? batchLines()[0] ?? '');
   }
 
   function renderText(p, cut) {
@@ -399,7 +403,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const undo = () => travel(undoLog.past, undoLog.future);
   const redo = () => travel(undoLog.future, undoLog.past);
   function syncUndo() { $('undo').disabled = !undoLog.past.length; $('redo').disabled = !undoLog.future.length; }
-  const commit = () => { store('lt.current', label); remember(); redraw(); };
+  const commit = () => { store('lt.current', label); remember(); redraw(); syncBatch(); };
 
   // ---------- parts bar ----------
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -547,6 +551,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
           <button data-insert="{date}">+ Today</button>
           <span class="datein"><button data-act="dateIn">+ Date in</button><input id="dateN" type="number" min="1" max="999" value="3" aria-label="How many"><select id="dateUnit" aria-label="Days, weeks, months or years"><option value="d">days</option><option value="w">weeks</option><option value="m" selected>months</option><option value="y">years</option></select></span>
           <button data-insert="{n}" title="A number that goes up by one for each copy">+ Number</button>
+          <button data-insert="{line}" title="Each line of the batch list, when you print the list">+ List line</button>
         </div>
         <p class="note" style="margin:6px 0 0">Dates are worked out when you print. Change the style under Whole label.</p>
         <details class="freezer"><summary>Freezer times</summary>
@@ -654,6 +659,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     document.querySelectorAll('[data-align]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.align === label.align)); b.disabled = fits; });
     $('alignNote').hidden = !fits;
     for (const k of ['gap', 'pad', 'fixed', 'threshold', 'dates', 'counter']) $(k).value = label[k];
+    if ($('batch').value !== (label.batch || '')) $('batch').value = label.batch || '';
+    syncBatch();
     for (const k of ['invert', 'frame']) $(k).checked = label[k];
     $('thresholdV').textContent = `${label.threshold}%`;
   }
@@ -744,6 +751,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('invert' in o) l.invert = flag(o.invert);
     if ('border' in o) l.frame = flag(o.border);
     if ('dates' in o && DATE_FORMATS[String(o.dates).toLowerCase()]) l.dates = String(o.dates).toLowerCase();
+    if (Array.isArray(o.batch)) l.batch = o.batch.map(String).join('\n');
+    else if (typeof o.batch === 'string') l.batch = o.batch;
     if ('number' in o) l.counter = num(o.number, 0, 999999, 1) | 0;
     if ('copies' in o) $('copies').value = num(o.copies, 1, 20, 1) | 0;
     return l;
@@ -809,6 +818,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if (label.frame) j.border = true;
     if (label.dates !== labelDefaults.dates) j.dates = label.dates;
     if (label.counter !== labelDefaults.counter) j.number = label.counter;
+    if (batchLines().length) j.batch = batchLines();
     if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;
     const copies = parseInt($('copies').value, 10) || 1;
     if (copies > 1) j.copies = copies;
@@ -948,6 +958,40 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return reply;
   }
 
+  // Batch: one label per list line. {line} in a text part takes each line; without it the
+  // first text part's whole text is replaced. {n} counts on across the batch.
+  async function printBatch() {
+    const lines = batchLines();
+    if (!lines.length) { status('Add some lines to the list first.', true); return; }
+    if (!tx && !(await connect())) return;
+    const copies = Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
+    const swap = !usesLine() && label.parts.find((p) => p.type === 'text');
+    const original = swap ? swap.text : null;
+    $('print').disabled = $('printBatch').disabled = true;
+    let code = null, done = 0;
+    try {
+      for (const [i, line] of lines.entries()) {
+        printLine = line; printNumber = label.counter + i;
+        if (swap) swap.text = line;
+        cache.clear(); draw();
+        status(`Printing ${i + 1} of ${lines.length}: ${line}`);
+        code = await printOne(lastBitmap, copies);
+        if (code !== null && ![0, 1, 3].includes(code)) break;
+        done++;
+      }
+      if (label.parts.some((p) => p.type === 'text' && /\{n\}/i.test(p.text || ''))) label.counter += done;
+      if (code === null) status('Sent, but the printer didn’t confirm. Check the labels, and the Bluetooth log under Printer.');
+      else if (done === lines.length) status(`Printed ${done} label${done === 1 ? '' : 's'}.`);
+      else status(`Stopped after ${done} of ${lines.length}: ${STATUS_TEXT[code] || `code ${code}`}.`, true);
+    } catch (err) {
+      status(`Print failed: ${err.message}`, true); log(`Error: ${err.message}`);
+    } finally {
+      if (swap) swap.text = original;
+      printLine = printNumber = null; cache.clear(); syncLabelUI(); renderEditor(); commit();
+      $('print').disabled = $('printBatch').disabled = false;
+    }
+  }
+
   async function print() {
     if (!tx && !(await connect())) return;
     const copies = Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
@@ -978,6 +1022,14 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   $('connect').addEventListener('click', () => { if (device?.gatt?.connected) { device.gatt.disconnect(); } else connect(); });
   $('print').addEventListener('click', print);
+  $('printBatch').addEventListener('click', printBatch);
+  $('batch').addEventListener('input', (e) => { label.batch = e.target.value; syncBatch(); renderChips(); commit(); });
+  function syncBatch() {
+    const n = batchLines().length;
+    $('printBatch').textContent = n ? `Print ${n} label${n === 1 ? '' : 's'}` : 'Print the list';
+    $('batchNote').textContent = usesLine() ? 'Each line goes where {line} is in your text.'
+      : 'Each line replaces the first text part. Put {line} in a text part to use it somewhere else.';
+  }
 
   // ---------- fine detail ----------
   $('fine').checked = XR === 2;

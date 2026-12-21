@@ -40,7 +40,7 @@ If you can't run code, use `#label=` followed by the JSON percent-encoded, for e
 
 ## Dates and numbers
 
-Text can contain `{date}` (today), `{date+3d}` / `{date+2w}` / `{date+6m}` / `{date+1y}` (from today) and `{n}` (a number that goes up for each copy). They are filled in at print time. Whole-label `dates` picks the style (`d mon y`, `d mon`, `dow d mon`, `dd/mm/yy`, `mon y`, `y-mm-dd`) and `number` the next number. Example freezer label: `{"parts":[{"text":"Chilli\nUse by {date+3m}"}],"dates":"d mon y"}`.
+Text can contain `{date}` (today), `{date+3d}` / `{date+2w}` / `{date+6m}` / `{date+1y}` (from today) `{n}` (a number that goes up for each copy) and `{line}` (each line of the `batch` list, e.g. `"batch": ["Cumin", "Paprika"]`, printed as one label per line). They are filled in at print time. Whole-label `dates` picks the style (`d mon y`, `d mon`, `dow d mon`, `dd/mm/yy`, `mon y`, `y-mm-dd`) and `number` the next number. Example freezer label: `{"parts":[{"text":"Chilli\nUse by {date+3m}"}],"dates":"d mon y"}`.
 
 ## Drawing pictures
 

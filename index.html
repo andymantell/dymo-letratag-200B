@@ -236,6 +236,13 @@ button.danger{color:var(--bad)}
   </div>
 
   <div class="side">
+    <section id="batchBox">
+      <h2>Print a list</h2>
+      <label for="batch">One label per line</label>
+      <textarea id="batch" spellcheck="false" placeholder="Cumin&#10;Paprika&#10;Oregano"></textarea>
+      <p class="note" id="batchNote" style="margin:6px 0 10px"></p>
+      <button id="printBatch" class="primary">Print the list</button>
+    </section>
     <section>
       <h2>Saved labels</h2>
       <div class="row" style="margin-top:0"><button id="save">Save this label</button><button id="copyLink">Copy link</button></div>
