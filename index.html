@@ -38,11 +38,12 @@ button.icon[aria-expanded=true]{color:var(--acc)}
 .tape-band{padding:10px 16px 0}
 /* "Label studio" looks like a strip of printed tape: white tape, text made of dots */
 .tapetitle{display:inline-block;background:#fbfbf7;color:#141414;padding:.12em .45em .16em;border-radius:0;box-shadow:0 1px 2px rgba(0,0,0,.25),0 6px 16px rgba(0,0,0,.18);transform:rotate(-1deg);font-family:Inter,system-ui,sans-serif;font-weight:900;letter-spacing:.01em;line-height:1.05}
-/* on open the title prints itself: the tape feeds out a column at a time, then drops into place once it's cut */
+/* on open the title prints itself: the tape is fed out of a slot at its left edge in small steps,
+   the end of the text leading, then it drops into place once it's cut */
 @media (prefers-reduced-motion: no-preference){
-  h1 .tapetitle{animation:feed 1.1s steps(28,end) .2s both,cut .35s cubic-bezier(.3,1.6,.6,1) 1.35s both}
+  h1 .tapetitle{animation:feed 1.2s steps(30,end) .2s both,cut .35s cubic-bezier(.3,1.6,.6,1) 1.45s both}
 }
-@keyframes feed{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes feed{from{translate:-100% 0;clip-path:inset(0 0 0 100%)}to{translate:0 0;clip-path:inset(0 0 0 0)}}
 @keyframes cut{from{transform:rotate(0) translateY(-2px)}to{transform:rotate(-1deg) translateY(0)}}
 .tapetitle span{background:radial-gradient(circle,#141414 58%,transparent 62%) 0 0/2px 2px;-webkit-background-clip:text;background-clip:text;color:transparent}
 .stage-in{max-width:1240px;margin:0 auto}
