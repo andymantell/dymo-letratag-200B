@@ -90,6 +90,7 @@ input[type=range]{width:100%;accent-color:var(--ink);min-height:32px}
 .effects button{background:var(--bg);font-weight:600}
 .effects button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-3px}
 .compass-wrap{margin-top:14px}
+.undo-redo{display:inline-flex;gap:8px;margin-left:auto}
 .compass{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px);gap:4px;width:max-content;padding:6px;border-radius:50%;background:var(--bg);border:1px solid var(--line)}
 .compass button{min-height:0;padding:0;border-radius:50%;background:transparent;border-color:transparent;font-size:20px}
 .compass button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -175,6 +176,10 @@ button.danger{color:var(--bad)}
       <div class="chips" id="chips" role="group" aria-label="Parts, in order"></div>
       <button id="addText">+ Text</button>
       <button id="addPicture">+ Picture</button>
+      <span class="undo-redo">
+        <button id="undo" class="icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="redo" class="icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </span>
       <input type="file" id="img" accept="image/*" hidden>
     </div>
     <p class="hint">Tap a part to edit it. Drag a part, on the label or in the row above, to move it.</p>
