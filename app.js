@@ -292,6 +292,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if (!chipPress) return;
     // a drag shouldn't also count as a tap
     if (chipPress.moved) { const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; $('chips').addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => $('chips').removeEventListener('click', stop, { capture: true }), 0); }
+    // pointer capture makes the click land on the row, not the chip, so a tap selects here
+    else if (e.type === 'pointerup') select(chipPress.id);
     chipPress = null; $('chips').classList.remove('dragging');
   };
   $('chips').addEventListener('pointerup', endChip);
