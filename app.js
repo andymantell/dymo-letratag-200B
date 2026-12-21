@@ -191,10 +191,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       r = shiftRows(widen(r, 0, 3 * XR), -1);
       return mapBits(r, (x, y) => edge(r, x, y) || (!ink(r, x, y) && [1, 2, 3].some((k) => ink(r, x - k * XR, y - k))));
     } },
-    { id: 'bolder', name: 'Bolder', shrink: 2, f: (r) => { r = widen(r, XR, XR); return mapBits(r, (x, y) => near(r, x, y, 1)); } },
     { id: 'thinner', name: 'Thinner', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && ink(r, x - XR, y) && ink(r, x + XR, y) && ink(r, x, y - 1) && ink(r, x, y + 1)) },
     { id: 'underline', name: 'Underline', shrink: 5, f: (r) => { r = shiftRows(r, -2); return mapBits(r, (x, y) => ink(r, x, y) || y >= H - 2); } },
-    { id: 'strike', name: 'Strike', f: (r) => mapBits(r, (x, y) => ink(r, x, y) !== (y === 14 || y === 15)) },
     { id: 'frame', name: 'Frame', shrink: 8, f: (r) => { r = widen(r, 4 * XR, 4 * XR); return mapBits(r, (x, y) => ink(r, x, y) || y === 0 || y === H - 1 || x < XR || x >= r.w - XR); } },
     { id: 'mirror', name: 'Mirror', f: (r) => mapBits(r, (x, y) => ink(r, r.w - 1 - x, y)) },
     { id: 'flip', name: 'Upside down', f: (r) => mapBits(r, (x, y) => ink(r, r.w - 1 - x, H - 1 - y)) },
