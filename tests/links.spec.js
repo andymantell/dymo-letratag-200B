@@ -37,7 +37,7 @@ test('Copy link round-trips every option', async ({ page, context, browserName }
   const label = {
     parts: [
       { text: 'One', font: 'Pacifico', bold: false, italic: true, size: 60, spacing: 2, invert: true, effect: 'shadow', valign: 'top' },
-      { svg: circle(), size: 70, dither: true, effect: 'outline', valign: 'bottom' },
+      { svg: circle(), size: 70, dither: true, effect: 'halftone', dir: 315, valign: 'bottom' },
     ],
     align: 'right', gap: 3, pad: 6, fixed: 50, invert: true, border: true, darkness: 40,
   };

@@ -23,8 +23,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- model ----------
   // A label is a row of parts (text or picture) plus whole-label options.
   let nextId = 1;
-  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', valign: 'middle', ...o });
-  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', valign: 'middle', ...o });
+  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
+  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
   const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false };
   const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
@@ -176,8 +176,31 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const near = (r, x, y, d) => { for (let j = -d; j <= d; j++) for (let i = -d; i <= d; i++) if (ink(r, x + i * XR, y + j)) return true; return false; };
   const edge = (r, x, y) => ink(r, x, y) && !(ink(r, x - XR, y) && ink(r, x + XR, y) && ink(r, x, y - 1) && ink(r, x, y + 1));
   const dx = (x) => Math.floor(x / XR);
+  // 4x4 ordered-dither matrix (values 0..15) and a fixed pseudo-random value per dot
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const noise = (x, y) => { const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return n - Math.floor(n); };
+  const unit = (p) => { const a = ((+p.dir || 0) * Math.PI) / 180; return [Math.sin(a), -Math.cos(a)]; };
+  // t(x, y): 0 at the dark end of the part, 1 at the end the compass points to
+  function along(r, p) {
+    const [ux, uy] = unit(p), W = r.w / XR;
+    const proj = [[0, 0], [W, 0], [0, H], [W, H]].map(([a, b]) => a * ux + b * uy);
+    const lo = Math.min(...proj), span = Math.max(...proj) - lo || 1;
+    return (x, y) => Math.min(1, Math.max(0, ((x / XR) * ux + y * uy - lo) / span));
+  }
   const EFFECTS = [
     { id: 'none', name: 'Solid' },
+    // gradient fills: dark at one end, fading towards the compass direction (p.dir, degrees, 0 = up)
+    { id: 'fade', name: 'Fade', gradient: true, f: (r, p) => { const t = along(r, p); return mapBits(r, (x, y) => ink(r, x, y) && BAYER[(y & 3) * 4 + (dx(x) & 3)] >= t(x, y) * 15); } },
+    { id: 'halftone', name: 'Halftone', gradient: true, f: (r, p) => {
+      const t = along(r, p);
+      return mapBits(r, (x, y) => { const a = dx(x) % 4 - 1.5, b = y % 4 - 1.5; return ink(r, x, y) && Math.hypot(a, b) <= 2.2 - 1.6 * t(x, y); });
+    } },
+    { id: 'lines', name: 'Fade lines', gradient: true, f: (r, p) => {
+      const t = along(r, p), [ux, uy] = unit(p);
+      // stripes run across the fade direction and thin out as they go
+      return mapBits(r, (x, y) => ink(r, x, y) && (((dx(x) * ux + y * uy) % 4) + 4) % 4 < 4 - 3 * t(x, y));
+    } },
+    { id: 'speckle', name: 'Speckle', gradient: true, f: (r, p) => { const t = along(r, p); return mapBits(r, (x, y) => ink(r, x, y) && noise(dx(x), y) >= t(x, y) * 0.9); } },
     { id: 'dotted', name: 'Dotted', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && dx(x) % 2 === 0 && y % 2 === 0) },
     { id: 'grey', name: 'Grey', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && (dx(x) + y) % 2 === 0) },
     { id: 'stripes', name: 'Stripes', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && y % 3 !== 2) },
@@ -225,7 +248,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const room = (p.invert ? 4 : 0) + (fx?.shrink || 0);
     const q = room ? { ...p, size: p.size * (H - room) / H } : p;
     let r = q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
-    if (fx?.f && r.w) r = fx.f(r);
+    if (fx?.f && r.w) r = fx.f(r, p);
     if (r.w && p.valign && p.valign !== 'middle') r = alignRows(r, p.valign, p.invert ? 2 : 0);
     if (p.invert && r.w) r = invertBox(r);
     cache.set(p.id, { key, r });
@@ -405,6 +428,12 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- selected-part editor ----------
   const valignButtons = (p) => [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']].map(([v, n]) =>
     `<button data-valign="${v}" aria-pressed="${(p.valign || 'middle') === v}" ${p.size >= 100 ? 'disabled' : ''}>${n}</button>`).join('');
+  const COMPASS = [['NW', 315, '↖'], ['N', 0, '↑'], ['NE', 45, '↗'], ['W', 270, '←'], null, ['E', 90, '→'], ['SW', 225, '↙'], ['S', 180, '↓'], ['SE', 135, '↘']];
+  const compass = (p) => `<div class="compass-wrap" ${findEffect(p.effect)?.gradient ? '' : 'hidden'}>
+      <label>Fade towards</label>
+      <div class="compass" role="group" aria-label="Fade direction">${COMPASS.map((c) => (c
+        ? `<button data-dir="${c[1]}" aria-label="Fade towards ${c[0]}" aria-pressed="${(+p.dir || 0) === c[1]}">${c[2]}</button>`
+        : '<span class="hub" aria-hidden="true"></span>')).join('')}</div></div>`;
   const effectButtons = (p) => EFFECTS.map((e) => `<button data-effect="${e.id}" aria-pressed="${(p.effect || 'none') === e.id}">${e.name}</button>`).join('');
   const fontButtons = (p) => FONTS.map(([f, l]) => `<button data-font="${f}" style="font-family:'${f}'" aria-pressed="${p.font === f}">${l}</button>`).join('');
   function renderEditor() {
@@ -438,6 +467,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         <div class="fonts">${fontButtons(p)}</div>
         <label style="margin-top:14px">Effect</label>
         <div class="effects">${effectButtons(p)}</div>
+        ${compass(p)}
         ${tools}`;
     } else {
       box.innerHTML = `<h2>Picture part</h2>
@@ -452,6 +482,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         <div class="seg" role="group" aria-label="Vertical position">${valignButtons(p)}</div>
         <label style="margin-top:14px">Effect</label>
         <div class="effects">${effectButtons(p)}</div>
+        ${compass(p)}
         ${tools}`;
     }
   }
@@ -474,7 +505,12 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const vb = e.target.closest('[data-valign]');
     if (vb) { p.valign = vb.dataset.valign; editor.querySelectorAll('[data-valign]').forEach((b) => b.setAttribute('aria-pressed', String(b === vb))); commit(); return; }
     const fxb = e.target.closest('[data-effect]');
-    if (fxb) { p.effect = fxb.dataset.effect; editor.querySelectorAll('[data-effect]').forEach((b) => b.setAttribute('aria-pressed', String(b === fxb))); commit(); return; }
+    if (fxb) {
+      p.effect = fxb.dataset.effect; editor.querySelectorAll('[data-effect]').forEach((b) => b.setAttribute('aria-pressed', String(b === fxb)));
+      editor.querySelector('.compass-wrap').hidden = !findEffect(p.effect)?.gradient; commit(); return;
+    }
+    const db = e.target.closest('[data-dir]');
+    if (db) { p.dir = +db.dataset.dir; editor.querySelectorAll('[data-dir]').forEach((b) => b.setAttribute('aria-pressed', String(b === db))); commit(); return; }
     if (f) { p.font = f.dataset.font; editor.querySelectorAll('[data-font]').forEach((b) => b.setAttribute('aria-pressed', String(b === f))); commit(); return; }
     const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
     const i = label.parts.indexOf(p);
@@ -585,6 +621,13 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('copies' in o) $('copies').value = num(o.copies, 1, 20, 1) | 0;
     return l;
   }
+  // fade direction: degrees (0 = up, 90 = right) or a compass point such as "e" or "nw"
+  function parseDir(v) {
+    const named = { n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315 }[String(v).toLowerCase()];
+    if (named !== undefined) return named;
+    const n = Number(v);
+    return Number.isFinite(n) ? ((Math.round(n / 45) * 45) % 360 + 360) % 360 : null;
+  }
   function textOptions(o) {
     const t = {};
     if ('font' in o && findFont(o.font)) t.font = findFont(o.font);
@@ -594,6 +637,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('spacing' in o) t.spacing = num(o.spacing, -2, 8, 0);
     if ('invert' in o) t.invert = flag(o.invert);
     if ('effect' in o && findEffect(o.effect)) t.effect = findEffect(o.effect).id;
+    if ('dir' in o) { const d = parseDir(o.dir); if (d !== null) t.dir = d; }
     if ('valign' in o && ['top', 'middle', 'bottom'].includes(String(o.valign).toLowerCase())) t.valign = String(o.valign).toLowerCase();
     return t;
   }
@@ -612,7 +656,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (p && typeof p.text === 'string') l.parts.push(textPart({ ...textOptions(p), text: p.text }));
       else if (p) {
         const src = await pictureFrom(p);
-        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none', valign: textOptions(p).valign || 'middle' }));
+        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none', dir: textOptions(p).dir ?? 90, valign: textOptions(p).valign || 'middle' }));
       }
     }
     return l;
@@ -631,8 +675,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   async function linkForLabel() {
     const j = { parts: label.parts.map((p) => (p.type === 'text'
-      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
-      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
+      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
+      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
     if (label.frame) j.border = true;
     if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;
@@ -650,7 +694,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (i < 1) continue;
       try { q[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { q[part.slice(0, i)] = part.slice(i + 1); }
     }
-    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies', 'effect', 'valign'];
+    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies', 'effect', 'valign', 'dir'];
     const isJSON = 'label' in q || 'labelz' in q || 'label64' in q;
     if (!isJSON && !FLAT.some((k) => k in q)) return;
     history.replaceState(null, '', location.pathname + location.search);

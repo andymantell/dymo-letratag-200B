@@ -68,3 +68,16 @@ test('big screens get three columns', async ({ page, isMobile }) => {
   const xs = await page.$$eval('#editor, main section', (s) => [...new Set(s.map((e) => Math.round(e.getBoundingClientRect().x)))]);
   expect(xs.length).toBeGreaterThanOrEqual(3);
 });
+
+test('the fade compass appears for gradient fills and sets the direction', async ({ page }) => {
+  await openLabel(page, { parts: [{ text: 'Fade' }] });
+  await expect(page.locator('.compass-wrap')).toBeHidden();
+  await page.click('[data-effect="fade"]');
+  await expect(page.locator('.compass-wrap')).toBeVisible();
+  await expect(page.locator('[data-dir="90"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.click('[data-dir="225"]');
+  await expect(page.locator('[data-dir="225"]')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('lt.current')).parts[0])).toMatchObject({ effect: 'fade', dir: 225 });
+  await page.click('[data-effect="outline"]');
+  await expect(page.locator('.compass-wrap')).toBeHidden();
+});

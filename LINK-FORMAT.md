@@ -41,8 +41,9 @@ Opening a link replaces the current label. Nothing prints until you press **Prin
 | `size` | Size as a percentage of the full height, 40 to 100 | 100 |
 | `spacing` | Letter spacing in dots, -2 to 8 | 0 |
 | `invert` | true for this part only in white on black | false |
-| `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, mirror, flip (upside down) | none |
+| `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, and the gradient fills fade, halftone, lines and speckle (set their direction with `dir`), mirror, flip (upside down) | none |
 | `valign` | Vertical position when `size` is under 100: top, middle or bottom | middle |
+| `dir` | Gradient fade direction: a compass point (n, ne, e, se, s, sw, w, nw) or degrees (0 = up, 90 = right). The fill is darkest at the opposite end | e (90) |
 
 **Picture part.** Give exactly one of `svgz` (gzipped then base64url), `svg64` (base64url), `svg` (the SVG text) or `png` (base64url).
 
@@ -51,8 +52,9 @@ Opening a link replaces the current label. Nothing prints until you press **Prin
 | `size` | Height as a percentage of the full height, 40 to 100 | 100 |
 | `dither` | true for photos | false |
 | `invert` | true for this part only in white on black | false |
-| `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, mirror, flip (upside down) | none |
+| `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, and the gradient fills fade, halftone, lines and speckle (set their direction with `dir`), mirror, flip (upside down) | none |
 | `valign` | Vertical position when `size` is under 100: top, middle or bottom | middle |
+| `dir` | Gradient fade direction: a compass point (n, ne, e, se, s, sw, w, nw) or degrees (0 = up, 90 = right). The fill is darkest at the opposite end | e (90) |
 
 **Whole label**
 
