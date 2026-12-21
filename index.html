@@ -91,6 +91,9 @@ input[type=range]{width:100%;accent-color:var(--ink);min-height:32px}
 .effects button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-3px}
 .compass-wrap{margin-top:14px}
 .undo-redo{display:inline-flex;gap:8px;margin-left:auto}
+.templates{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.templates button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;padding:8px 12px;background:var(--bg);font-weight:400;min-height:60px;line-height:1.25}
+.templates span{font-size:13px;color:var(--mute)}
 .inserts button{min-height:40px;padding:0 12px;font-size:15px}
 .datein{display:inline-flex;gap:4px;align-items:center}
 .datein input{width:64px;min-height:40px}.datein select{width:auto;min-height:40px}
@@ -236,6 +239,10 @@ button.danger{color:var(--bad)}
   </div>
 
   <div class="side">
+    <section>
+      <h2>Templates</h2>
+      <div class="templates" id="templates"></div>
+    </section>
     <section id="batchBox">
       <h2>Print a list</h2>
       <label for="batch">One label per line</label>

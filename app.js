@@ -674,7 +674,9 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   function setLabel(l, msg) {
     label = l; selectedId = label.parts[0]?.id ?? null;
+    undoLog.at = 0; // a whole new label is always its own undo step
     syncLabelUI(); renderEditor(); commit();
+    undoLog.at = 0;
     if (msg !== undefined) status(msg);
   }
 
@@ -786,6 +788,25 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   // label JSON: { parts: [ {text, font, …} | {svg|svg64|svgz|png, size, dither} ], align, gap, pad, … }
+  // ---------- templates ----------
+  // Written in the link JSON format, so they go through the same loader as links.
+  const TEMPLATES = [
+    { name: 'Cable flag', hint: 'Wraps round a cable; reads from both sides', label: { parts: [{ text: 'Router' }, { text: 'Router' }], gap: 22 } },
+    { name: 'Freezer', hint: 'Frozen today, use within 3 months', label: { parts: [{ text: 'Chilli', font: 'Oswald' }, { text: 'Frozen {date}\nUse by {date+3m}', bold: false }], dates: 'd mon y' } },
+    { name: 'Folder spine', hint: '100 mm, centred, with a border', label: { parts: [{ text: 'Tax 2026', font: 'Archivo Black' }], fixed: 100, border: true } },
+    { name: 'Name badge', hint: 'Hello, my name is', label: { parts: [{ text: 'HELLO\nmy name is', font: 'Archivo Black', invert: true }, { text: 'Andy', font: 'Pacifico' }] } },
+    { name: 'Numbered boxes', hint: 'Set copies; each gets the next number', label: { parts: [{ text: 'Box {n}', font: 'Archivo Black' }], border: true, number: 1 } },
+    { name: 'Spice jars', hint: 'Print the list: one jar per line', label: { parts: [{ text: '{line}', font: 'Libre Baskerville' }], batch: ['Cumin', 'Paprika', 'Oregano', 'Turmeric'] } },
+    { name: 'Wi-Fi', hint: 'Scan to join; edit the QR text', label: { parts: [{ qr: 'WIFI:T:WPA;S:MyNetwork;P:password;;' }, { text: 'Wi-Fi\nMyNetwork', bold: true }] } },
+  ];
+  $('templates').innerHTML = TEMPLATES.map((t, i) => `<button data-template="${i}"><b>${esc(t.name)}</b><span>${esc(t.hint)}</span></button>`).join('');
+  $('templates').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-template]'); if (!b) return;
+    const t = TEMPLATES[+b.dataset.template];
+    $('copies').value = 1;
+    setLabel(await labelFromJSON(t.label), `Started from the ${t.name} template. Change the text, then print. Undo goes back.`);
+  });
+
   async function labelFromJSON(j) {
     const l = { ...labelDefaults, ...labelOptions(j), parts: [] };
     for (const p of Array.isArray(j.parts) ? j.parts : []) {
