@@ -24,7 +24,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- model ----------
   // A label is a row of parts (text or picture) plus whole-label options.
   let nextId = 1;
-  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
+  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', dir: 90, valign: 'middle', rotate: 0, ...o });
   const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
   const codePart = (o = {}) => ({ id: nextId++, type: 'code', kind: 'qr', data: '', invert: false, ...o });
   const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false, dates: 'd mon y', counter: 1, batch: '' };
@@ -146,6 +146,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       desc = Math.max(desc, m.actualBoundingBoxDescent);
     }
     const ratio = (asc + desc) / 100 || 1.2;
+    if (p.rotate === 90 || p.rotate === 270) return renderTurned(p, cut, lines, ratio, asc);
     const lineBox = (H * SS) / n;
     const fontPx = Math.max(4, ((H * SS - (n - 1) * SS) / n / ratio) * (p.size / 100)); // one dot between lines
     meas.font = fontString(p, fontPx);
@@ -169,6 +170,42 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const s = small.getContext('2d', { willReadFrequently: true });
     s.imageSmoothingEnabled = true; s.imageSmoothingQuality = 'high';
     s.drawImage(big, 0, 0, w, H);
+    const d = s.getImageData(0, 0, w, H).data;
+    const bits = new Uint8Array(w * H);
+    for (let i = 0; i < w * H; i++) if (lum(d, i * 4) < cut) bits[i] = 1;
+    return { w, bits };
+  }
+
+  // Text turned a quarter: each line runs across the tape (at most 30 dots long), lines side by side.
+  // 90 reads top to bottom, 270 bottom to top.
+  function renderTurned(p, cut, lines, ratio, asc) {
+    const n = lines.length, run = H * SS;
+    const meas = document.createElement('canvas').getContext('2d');
+    meas.font = fontString(p, 100);
+    try { meas.letterSpacing = `${p.spacing * SS}px`; } catch {}
+    const longest = Math.max(...lines.map((l) => meas.measureText(l).width)) || 1;
+    // as big as fits along the tape, but no taller than normal text would be
+    const fontPx = Math.max(4, Math.min((run * 0.98 * 100) / longest, (H * SS) / ratio) * (p.size / 100));
+    const lineH = Math.ceil(fontPx * ratio + SS); // one dot between lines
+    const flat = document.createElement('canvas');
+    flat.width = run; flat.height = lineH * n;
+    const g = flat.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, flat.width, flat.height);
+    g.fillStyle = '#000'; g.font = fontString(p, fontPx); g.textBaseline = 'alphabetic';
+    try { g.letterSpacing = `${p.spacing * SS}px`; } catch {}
+    lines.forEach((l, i) => g.fillText(l, (run - g.measureText(l).width) / 2, i * lineH + SS / 2 + (asc / 100) * fontPx));
+    const wDots = Math.max(1, Math.ceil(flat.height / SS)), w = wDots * XR;
+    const turned = document.createElement('canvas');
+    turned.width = wDots * SS; turned.height = run;
+    const t = turned.getContext('2d');
+    t.fillStyle = '#fff'; t.fillRect(0, 0, turned.width, turned.height);
+    if (p.rotate === 90) { t.translate(turned.width, 0); t.rotate(Math.PI / 2); } else { t.translate(0, run); t.rotate(-Math.PI / 2); }
+    t.drawImage(flat, 0, 0);
+    const small = document.createElement('canvas');
+    small.width = w; small.height = H;
+    const s = small.getContext('2d', { willReadFrequently: true });
+    s.imageSmoothingEnabled = true; s.imageSmoothingQuality = 'high';
+    s.drawImage(turned, 0, 0, w, H);
     const d = s.getImageData(0, 0, w, H).data;
     const bits = new Uint8Array(w * H);
     for (let i = 0; i < w * H; i++) if (lum(d, i * 4) < cut) bits[i] = 1;
@@ -562,6 +599,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
             <button data-act="bold" aria-pressed="${p.bold}"><b>B</b></button>
             <button data-act="italic" aria-pressed="${p.italic}"><i>I</i></button>
           </div>
+          <div class="seg" role="group" aria-label="Text direction">
+            <button data-rotate="0" aria-pressed="${!p.rotate}" title="Along the tape">Abc →</button>
+            <button data-rotate="90" aria-pressed="${p.rotate === 90}" title="Turned, reads top to bottom">↓</button>
+            <button data-rotate="270" aria-pressed="${p.rotate === 270}" title="Turned, reads bottom to top">↑</button>
+          </div>
         </div>
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
@@ -628,6 +670,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       ta.value = ta.value.slice(0, a) + ins + ta.value.slice(b);
       p.text = ta.value; ta.focus(); ta.setSelectionRange(a + ins.length, a + ins.length); commit(); return;
     }
+    const rb = e.target.closest('[data-rotate]');
+    if (rb) { p.rotate = +rb.dataset.rotate; editor.querySelectorAll('[data-rotate]').forEach((b) => b.setAttribute('aria-pressed', String(b === rb))); commit(); return; }
     const kb = e.target.closest('[data-kind]');
     if (kb) { p.kind = kb.dataset.kind; renderEditor(); commit(); return; }
     const vb = e.target.closest('[data-valign]');
@@ -776,6 +820,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('invert' in o) t.invert = flag(o.invert);
     if ('effect' in o && findEffect(o.effect)) t.effect = findEffect(o.effect).id;
     if ('dir' in o) { const d = parseDir(o.dir); if (d !== null) t.dir = d; }
+    if ('rotate' in o) { const r = ((Math.round(Number(o.rotate) / 90) * 90) % 360 + 360) % 360; t.rotate = r === 90 || r === 270 ? r : 0; }
     if ('valign' in o && ['top', 'middle', 'bottom'].includes(String(o.valign).toLowerCase())) t.valign = String(o.valign).toLowerCase();
     return t;
   }
@@ -833,7 +878,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   async function linkForLabel() {
     const j = { parts: label.parts.map((p) => (p.type === 'code' ? { [p.kind === 'bar' ? 'barcode' : 'qr']: p.data, ...(p.invert && { invert: true }) } : p.type === 'text'
-      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
+      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.rotate && { rotate: p.rotate }), ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
       : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
     if (label.frame) j.border = true;
