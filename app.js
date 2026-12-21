@@ -23,8 +23,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // ---------- model ----------
   // A label is a row of parts (text or picture) plus whole-label options.
   let nextId = 1;
-  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, ...o });
-  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, ...o });
+  const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', ...o });
+  const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', ...o });
   const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false };
   const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
@@ -165,6 +165,42 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return { w, bits };
   }
 
+  // ---------- effects ----------
+  // Each effect works on the 1-bit part bitmap. x steps are XR columns wide, so an effect
+  // looks the same in normal and fine-detail mode. `shrink` is how many rows of headroom the
+  // effect needs: the part is drawn that much smaller so the result still fits the 30 rows.
+  const ink = (r, x, y) => x >= 0 && y >= 0 && x < r.w && y < H && r.bits[y * r.w + x] === 1;
+  const mapBits = (r, f) => { const out = new Uint8Array(r.w * H); for (let y = 0; y < H; y++) for (let x = 0; x < r.w; x++) out[y * r.w + x] = f(x, y) ? 1 : 0; return { w: r.w, bits: out }; };
+  const widen = (r, left, right) => { const W = r.w + left + right, out = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < r.w; x++) out[y * W + x + left] = r.bits[y * r.w + x]; return { w: W, bits: out }; };
+  const shiftRows = (r, dy) => mapBits(r, (x, y) => ink(r, x, y - dy));
+  const near = (r, x, y, d) => { for (let j = -d; j <= d; j++) for (let i = -d; i <= d; i++) if (ink(r, x + i * XR, y + j)) return true; return false; };
+  const edge = (r, x, y) => ink(r, x, y) && !(ink(r, x - XR, y) && ink(r, x + XR, y) && ink(r, x, y - 1) && ink(r, x, y + 1));
+  const dx = (x) => Math.floor(x / XR);
+  const EFFECTS = [
+    { id: 'none', name: 'Solid' },
+    { id: 'dotted', name: 'Dotted', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && dx(x) % 2 === 0 && y % 2 === 0) },
+    { id: 'grey', name: 'Grey', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && (dx(x) + y) % 2 === 0) },
+    { id: 'stripes', name: 'Stripes', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && y % 3 !== 2) },
+    { id: 'diagonal', name: 'Diagonal', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && (dx(x) + y) % 4 < 2) },
+    { id: 'outline', name: 'Outline', f: (r) => mapBits(r, (x, y) => edge(r, x, y)) },
+    { id: 'shadow', name: 'Shadow', shrink: 3, f: (r) => {
+      r = shiftRows(widen(r, 0, 3 * XR), -1);
+      return mapBits(r, (x, y) => ink(r, x, y) || (ink(r, x - 2 * XR, y - 2) && !near(r, x, y, 1)));
+    } },
+    { id: 'block', name: '3D', shrink: 3, f: (r) => {
+      r = shiftRows(widen(r, 0, 3 * XR), -1);
+      return mapBits(r, (x, y) => edge(r, x, y) || (!ink(r, x, y) && [1, 2, 3].some((k) => ink(r, x - k * XR, y - k))));
+    } },
+    { id: 'bolder', name: 'Bolder', shrink: 2, f: (r) => { r = widen(r, XR, XR); return mapBits(r, (x, y) => near(r, x, y, 1)); } },
+    { id: 'thinner', name: 'Thinner', f: (r) => mapBits(r, (x, y) => ink(r, x, y) && ink(r, x - XR, y) && ink(r, x + XR, y) && ink(r, x, y - 1) && ink(r, x, y + 1)) },
+    { id: 'underline', name: 'Underline', shrink: 5, f: (r) => { r = shiftRows(r, -2); return mapBits(r, (x, y) => ink(r, x, y) || y >= H - 2); } },
+    { id: 'strike', name: 'Strike', f: (r) => mapBits(r, (x, y) => ink(r, x, y) !== (y === 14 || y === 15)) },
+    { id: 'frame', name: 'Frame', shrink: 8, f: (r) => { r = widen(r, 4 * XR, 4 * XR); return mapBits(r, (x, y) => ink(r, x, y) || y === 0 || y === H - 1 || x < XR || x >= r.w - XR); } },
+    { id: 'mirror', name: 'Mirror', f: (r) => mapBits(r, (x, y) => ink(r, r.w - 1 - x, y)) },
+    { id: 'flip', name: 'Upside down', f: (r) => mapBits(r, (x, y) => ink(r, r.w - 1 - x, H - 1 - y)) },
+  ];
+  const findEffect = (id) => EFFECTS.find((e) => e.id === String(id || '').toLowerCase());
+
   // White on black for one part: a solid block with a little margin either side.
   const INVERT_PAD = 6; // dots, about 0.75 mm
   function invertBox({ w, bits }) {
@@ -180,8 +216,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const hit = cache.get(p.id);
     if (hit && hit.key === key) return hit.r;
     // inverted parts shrink a little so the block keeps a 2-dot border above and below
-    const q = p.invert ? { ...p, size: p.size * (H - 4) / H } : p;
+    const fx = findEffect(p.effect);
+    const room = (p.invert ? 4 : 0) + (fx?.shrink || 0);
+    const q = room ? { ...p, size: p.size * (H - room) / H } : p;
     let r = q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
+    if (fx?.f && r.w) r = fx.f(r);
     if (p.invert && r.w) r = invertBox(r);
     cache.set(p.id, { key, r });
     return r;
@@ -358,6 +397,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   $('preview').addEventListener('pointercancel', endPress);
 
   // ---------- selected-part editor ----------
+  const effectButtons = (p) => EFFECTS.map((e) => `<button data-effect="${e.id}" aria-pressed="${(p.effect || 'none') === e.id}">${e.name}</button>`).join('');
   const fontButtons = (p) => FONTS.map(([f, l]) => `<button data-font="${f}" style="font-family:'${f}'" aria-pressed="${p.font === f}">${l}</button>`).join('');
   function renderEditor() {
     const p = selected();
@@ -386,6 +426,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         </div>
         <label style="margin-top:14px">Font</label>
         <div class="fonts">${fontButtons(p)}</div>
+        <label style="margin-top:14px">Effect</label>
+        <div class="effects">${effectButtons(p)}</div>
         ${tools}`;
     } else {
       box.innerHTML = `<h2>Picture part</h2>
@@ -396,6 +438,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
           <label class="check"><input type="checkbox" id="partDither" ${p.dither ? 'checked' : ''}> Dither (for photos)</label>
           <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
+        <label style="margin-top:14px">Effect</label>
+        <div class="effects">${effectButtons(p)}</div>
         ${tools}`;
     }
   }
@@ -415,6 +459,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   editor.addEventListener('click', (e) => {
     const p = selected(); if (!p) return;
     const f = e.target.closest('[data-font]');
+    const fxb = e.target.closest('[data-effect]');
+    if (fxb) { p.effect = fxb.dataset.effect; editor.querySelectorAll('[data-effect]').forEach((b) => b.setAttribute('aria-pressed', String(b === fxb))); commit(); return; }
     if (f) { p.font = f.dataset.font; editor.querySelectorAll('[data-font]').forEach((b) => b.setAttribute('aria-pressed', String(b === f))); commit(); return; }
     const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
     const i = label.parts.indexOf(p);
@@ -531,6 +577,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('size' in o) t.size = num(o.size, 40, 100, 100);
     if ('spacing' in o) t.spacing = num(o.spacing, -2, 8, 0);
     if ('invert' in o) t.invert = flag(o.invert);
+    if ('effect' in o && findEffect(o.effect)) t.effect = findEffect(o.effect).id;
     return t;
   }
   async function pictureFrom(o) {
@@ -548,7 +595,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (p && typeof p.text === 'string') l.parts.push(textPart({ ...textOptions(p), text: p.text }));
       else if (p) {
         const src = await pictureFrom(p);
-        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert) }));
+        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none' }));
       }
     }
     return l;
@@ -567,8 +614,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   async function linkForLabel() {
     const j = { parts: label.parts.map((p) => (p.type === 'text'
-      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }) }
-      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }) })) };
+      ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }) }
+      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
     if (label.frame) j.border = true;
     if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;
@@ -586,7 +633,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (i < 1) continue;
       try { q[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { q[part.slice(0, i)] = part.slice(i + 1); }
     }
-    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies'];
+    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies', 'effect'];
     const isJSON = 'label' in q || 'labelz' in q || 'label64' in q;
     if (!isJSON && !FLAT.some((k) => k in q)) return;
     history.replaceState(null, '', location.pathname + location.search);
