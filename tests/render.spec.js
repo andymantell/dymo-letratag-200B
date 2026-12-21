@@ -16,14 +16,19 @@ test('text fills the printable height', async ({ page }) => {
 test('every effect renders, and differs from solid where it should', async ({ page }) => {
   const solid = inkCount(await render(page, text()));
   const ink = {};
-  for (const effect of ['dotted', 'grey', 'stripes', 'diagonal', 'outline', 'shadow', 'block', 'bolder', 'thinner', 'underline', 'strike', 'frame', 'mirror', 'flip']) {
+  for (const effect of ['dotted', 'grey', 'stripes', 'diagonal', 'outline', 'shadow', 'block', 'thinner', 'underline', 'frame', 'mirror', 'flip']) {
     ink[effect] = inkCount(await render(page, text({ effect })));
     expect(ink[effect], effect).toBeGreaterThan(0);
   }
   for (const lighter of ['dotted', 'grey', 'stripes', 'diagonal', 'outline', 'thinner']) expect(ink[lighter], lighter).toBeLessThan(solid);
   expect(ink.dotted).toBeLessThan(solid * 0.35);
-  expect(ink.bolder).toBeGreaterThan(solid);
   expect(Math.abs(ink.mirror - solid)).toBeLessThan(solid * 0.02);
+});
+
+test('removed effects in old links fall back to solid', async ({ page }) => {
+  const solid = inkCount(await render(page, text()));
+  expect(inkCount(await render(page, text({ effect: 'strike' })))).toBe(solid);
+  expect(inkCount(await render(page, text({ effect: 'bolder' })))).toBe(solid);
 });
 
 test('effects also apply to pictures', async ({ page }) => {
