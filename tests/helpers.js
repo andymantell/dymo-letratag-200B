@@ -20,8 +20,8 @@ export const selectedChip = (page) => page.$eval('#chips .chip[aria-pressed=true
  * Replace Web Bluetooth with a fake LetraTag that records every packet and
  * answers each job with the given status code. Call before page.goto.
  */
-export async function fakePrinter(page, { reply = 0 } = {}) {
-  await page.addInitScript((code) => {
+export async function fakePrinter(page, { reply = 0, advert = null } = {}) {
+  await page.addInitScript(({ code, advert }) => {
     const packets = [];
     window.__packets = packets;
     let listener = null, expected = null, got = 0;
@@ -42,15 +42,20 @@ export async function fakePrinter(page, { reply = 0 } = {}) {
         }
       },
     };
+    const events = {};
     const device = {
       name: 'Letratag TEST',
-      addEventListener() {},
+      addEventListener(t, f) { (events[t] ||= []).push(f); },
+      // advert: the 3 manufacturer-data bytes the printer broadcasts, if the browser exposes them
+      ...(advert && { watchAdvertisements: async () => {
+        setTimeout(() => events.advertisementreceived?.forEach((f) => f({ manufacturerData: new Map([[0x1234, new DataView(new Uint8Array(advert).buffer)]]) })), 10);
+      } }),
       gatt: { connected: true, connect: async () => ({ getPrimaryService: async () => ({ getCharacteristic: async (u) => (u.includes('651') ? tx : rx) }) }), disconnect() {} },
     };
     Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => device }, configurable: true });
     // headless Chrome has no Bluetooth, so it also reports the feature as blocked
     if (document.featurePolicy) { const allows = document.featurePolicy.allowsFeature.bind(document.featurePolicy); document.featurePolicy.allowsFeature = (f) => f === 'bluetooth' || allows(f); }
-  }, reply);
+  }, { code: reply, advert });
 }
 
 /** Press Print and decode what the fake printer received into a bitmap. */
