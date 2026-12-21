@@ -955,6 +955,48 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('connect').setAttribute('aria-label', label); $('connect').title = label;
   }
 
+  // What we know about the printer: from its Bluetooth broadcast where the browser exposes
+  // it (watchAdvertisements, off by default in Chrome), otherwise from its reply to the last print.
+  const printerState = { battery: null, low: false, empty: false, flat: false, cassette: null, charging: false, from: '' };
+  const BARS = ['▁', '▃', '▅', '▇'];
+  function showPrinterState() {
+    const s = printerState, el = $('printerState'), bits = [];
+    if (s.from === 'advert') {
+      bits.push(s.flat ? 'Battery too low to print' : `Battery ${BARS.slice(0, (s.battery ?? 0) + 1).join('')}${s.low ? ' low' : ''}${s.charging ? ', charging' : ''}`);
+      bits.push(s.cassette ? 'cassette in' : 'no cassette');
+    } else if (s.from === 'reply') {
+      if (s.flat) bits.push('Battery too low to print');
+      else if (s.low) bits.push('Battery low');
+      if (s.empty) bits.push('No cassette');
+      if (!bits.length) bits.push('Printer OK at the last print');
+    }
+    el.hidden = !bits.length;
+    el.textContent = bits.join(' · ');
+    el.classList.toggle('bad', s.flat || s.empty || (s.from === 'advert' && !s.cassette));
+  }
+  function fromReply(code) {
+    if (code === null || printerState.from === 'advert') return;
+    Object.assign(printerState, { from: 'reply', low: code === 3, flat: code === 6, empty: code === 7 });
+    showPrinterState();
+  }
+  // Broadcast layout (thermal-label notes, not yet checked on a real 200B): byte 1 bits 0-3 cassette
+  // id (0 = none), byte 2 bit 2 too low, bit 3 low, bits 4-5 level 0-3, bit 6 charging.
+  function fromAdvert(data) {
+    if (!data || data.byteLength < 3) return;
+    const b1 = data.getUint8(1), b2 = data.getUint8(2);
+    Object.assign(printerState, { from: 'advert', cassette: b1 & 15, flat: !!(b2 & 4), low: !!(b2 & 8), battery: (b2 >> 4) & 3, charging: !!(b2 & 64) });
+    showPrinterState();
+  }
+  async function watchPrinter() {
+    if (!device?.watchAdvertisements) return;
+    try {
+      device.addEventListener('advertisementreceived', (e) => {
+        for (const data of e.manufacturerData?.values() || []) { fromAdvert(data); break; }
+      });
+      await device.watchAdvertisements();
+    } catch (err) { log(`No broadcast status: ${err.message}`); }
+  }
+
   function checkSupport() {
     const w = $('btwarn');
     let msg = '';
@@ -987,6 +1029,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       await rx.startNotifications();
       rx.addEventListener('characteristicvaluechanged', onReply);
       setConnected(true); status('Connected. Ready to print.'); log('Ready');
+      watchPrinter();
       return true;
     } catch (err) {
       setConnected(false);
@@ -1021,7 +1064,9 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const body = buildBody(job.bits, job.width, { copies });
     const reply = new Promise((r) => { waiter = r; setTimeout(() => { if (waiter === r) { waiter = null; r(null); } }, 20000); });
     await sendJob(body);
-    return reply;
+    const code = await reply;
+    fromReply(code);
+    return code;
   }
 
   // Batch: one label per list line. {line} in a text part takes each line; without it the
