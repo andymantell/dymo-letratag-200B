@@ -431,10 +431,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         </div>
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
-          <div><label>Vertical position</label><div class="seg" role="group" aria-label="Vertical position">${valignButtons(p)}</div></div>
           <div><label for="partSpacing">Letter spacing ${p.spacing}</label><input id="partSpacing" type="range" min="-2" max="8" step="0.5" value="${p.spacing}"></div>
           <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
+        <label style="margin-top:14px">Vertical position <span class="note">(when smaller than 100%)</span></label>
+        <div class="seg" role="group" aria-label="Vertical position">${valignButtons(p)}</div>
         <label style="margin-top:14px">Font</label>
         <div class="fonts">${fontButtons(p)}</div>
         <label style="margin-top:14px">Effect</label>
@@ -446,10 +447,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
           <button data-act="replace">Replace picture</button></div>
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
-          <div><label>Vertical position</label><div class="seg" role="group" aria-label="Vertical position">${valignButtons(p)}</div></div>
           <label class="check"><input type="checkbox" id="partDither" ${p.dither ? 'checked' : ''}> Dither (for photos)</label>
           <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
+        <label style="margin-top:14px">Vertical position <span class="note">(when smaller than 100%)</span></label>
+        <div class="seg" role="group" aria-label="Vertical position">${valignButtons(p)}</div>
         <label style="margin-top:14px">Effect</label>
         <div class="effects">${effectButtons(p)}</div>
         ${tools}`;
