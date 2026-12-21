@@ -1,3 +1,4 @@
+import { qr, code128 } from './codes.js';
 import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, buildHeader, chunkBody, STATUS_TEXT, hex } from './protocol.js';
 
 {
@@ -25,6 +26,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   let nextId = 1;
   const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
   const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
+  const codePart = (o = {}) => ({ id: nextId++, type: 'code', kind: 'qr', data: '', invert: false, ...o });
   const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false, dates: 'd mon y', counter: 1 };
   const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
@@ -34,7 +36,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const l = { ...labelDefaults };
     for (const k of Object.keys(labelDefaults)) if (k in raw) l[k] = raw[k];
     if (Array.isArray(raw.parts)) {
-      l.parts = raw.parts.map((p) => (p.type === 'image' ? imagePart({ ...p, id: undefined }) : textPart({ ...p, id: undefined })))
+      l.parts = raw.parts.map((p) => (p.type === 'image' ? imagePart({ ...p, id: undefined }) : p.type === 'code' ? codePart({ ...p, id: undefined }) : textPart({ ...p, id: undefined })))
         .map((p) => ({ ...p, id: nextId++ }));
     } else {
       const style = {};
@@ -169,6 +171,27 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return { w, bits };
   }
 
+  // QR code: one dot per module, centred on the tape. Barcode: bars 2 dots per module, full height.
+  function codeGrid(p) {
+    if (p.kind === 'bar') { const m = code128(p.data); return { w: m.length * 2, h: H, dark: (x) => m[x >> 1] === 1 }; }
+    const q = qr(p.data || ' ');
+    return { w: q.size, h: q.size, dark: (x, y) => q.dark(y, x) };
+  }
+  function renderCode(p) {
+    let g;
+    try { g = codeGrid(p); } catch { return { w: 0, bits: new Uint8Array(0) }; }
+    const w = g.w * XR, top = Math.floor((H - g.h) / 2), bits = new Uint8Array(w * H);
+    for (let y = 0; y < g.h; y++) for (let x = 0; x < w; x++) if (g.dark(Math.floor(x / XR), y)) bits[(y + top) * w + x] = 1;
+    return { w, bits };
+  }
+  function codeInfo(p) {
+    try {
+      if (p.kind === 'bar') { const m = code128(p.data); return `Code 128 barcode · ${(m.length * 2 / DOTS_PER_MM).toFixed(0)} mm long`; }
+      const q = qr(p.data || ' ');
+      return `QR code version ${q.version} · ${q.size} × ${q.size} dots (${(q.size / DOTS_PER_MM).toFixed(1)} mm). Short text scans best.`;
+    } catch (e) { return `⚠ ${e.message}`; }
+  }
+
   function renderImage(p, cut) {
     const im = getImage(p.src);
     if (!im) return { w: p.src ? 30 * XR : 0, bits: new Uint8Array(p.src ? 30 * XR * H : 0) };
@@ -279,12 +302,12 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const hit = cache.get(p.id);
     if (hit && hit.key === key) return hit.r;
     // inverted parts shrink a little so the block keeps a 2-dot border above and below
-    const fx = findEffect(p.effect);
-    const room = (p.invert ? 4 : 0) + (fx?.shrink || 0);
+    const fx = p.type === 'code' ? null : findEffect(p.effect);
+    const room = p.type === 'code' ? 0 : (p.invert ? 4 : 0) + (fx?.shrink || 0);
     const q = room ? { ...p, size: p.size * (H - room) / H } : p;
-    let r = q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
+    let r = q.type === 'code' ? renderCode(p) : q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
     if (fx?.f && r.w) r = fx.f(r, p);
-    if (r.w && p.valign && p.valign !== 'middle') r = alignRows(r, p.valign, p.invert ? 2 : 0);
+    if (r.w && p.type !== 'code' && p.valign && p.valign !== 'middle') r = alignRows(r, p.valign, p.invert ? 2 : 0);
     if (p.invert && r.w) r = invertBox(r);
     cache.set(p.id, { key, r });
     return r;
@@ -380,7 +403,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   // ---------- parts bar ----------
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const partName = (p) => (p.type === 'image' ? 'Picture' : fillTokens(p.text).replace(/\n/g, ' / ').trim() || 'Empty text');
+  const partName = (p) => (p.type === 'code' ? `${p.kind === 'bar' ? 'Barcode' : 'QR'}: ${p.data || '…'}` : p.type === 'image' ? 'Picture' : fillTokens(p.text).replace(/\n/g, ' / ').trim() || 'Empty text');
   function renderChips() {
     const html = label.parts.map((p) => `<button class="chip" data-part="${p.id}" aria-pressed="${p.id === selectedId}">${
       p.type === 'image' && p.src ? `<img src="${esc(p.src)}" alt="">` : ''}<span>${esc(partName(p))}</span></button>`).join('');
@@ -450,6 +473,10 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+  });
+  $('addCode').addEventListener('click', () => {
+    insertAfterSelected(codePart({ data: 'https://andymantell.github.io/dymo-letratag-200B/' }));
+    const t = $('codeData'); if (t) { t.focus(); t.select(); }
   });
   $('addPicture').addEventListener('click', () => { $('img').dataset.mode = 'add'; $('img').click(); });
 
@@ -544,6 +571,17 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         <div class="effects">${effectButtons(p)}</div>
         ${compass(p)}
         ${tools}`;
+    } else if (p.type === 'code') {
+      box.innerHTML = `<h2>Code part</h2>
+        <div class="seg" role="group" aria-label="Kind of code">
+          <button data-kind="qr" aria-pressed="${p.kind !== 'bar'}">QR code</button>
+          <button data-kind="bar" aria-pressed="${p.kind === 'bar'}">Barcode</button>
+        </div>
+        <label for="codeData" style="margin-top:14px">${p.kind === 'bar' ? 'Text or number' : 'Link or text'}</label>
+        <textarea id="codeData" spellcheck="false" style="min-height:64px">${esc(p.data)}</textarea>
+        <p class="note" id="codeInfo" style="margin:6px 0 0">${esc(codeInfo(p))}</p>
+        <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
+        ${tools}`;
     } else {
       box.innerHTML = `<h2>Picture part</h2>
         <div class="pic">${p.src ? `<img src="${esc(p.src)}" alt="Current picture">` : ''}
@@ -566,6 +604,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   editor.addEventListener('input', (e) => {
     const p = selected(); if (!p) return;
     if (e.target.id === 'partText') { p.text = e.target.value; commit(); }
+    if (e.target.id === 'codeData') { p.data = e.target.value; $('codeInfo').textContent = codeInfo(p); commit(); }
     if (e.target.id === 'partSize') { p.size = +e.target.value; e.target.previousElementSibling.textContent = `Size ${p.size}%`; editor.querySelectorAll('[data-valign]').forEach((b) => { b.disabled = p.size >= 100; }); commit(); }
     if (e.target.id === 'partSpacing') { p.spacing = +e.target.value; e.target.previousElementSibling.textContent = `Letter spacing ${p.spacing}`; commit(); }
   });
@@ -584,6 +623,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       ta.value = ta.value.slice(0, a) + ins + ta.value.slice(b);
       p.text = ta.value; ta.focus(); ta.setSelectionRange(a + ins.length, a + ins.length); commit(); return;
     }
+    const kb = e.target.closest('[data-kind]');
+    if (kb) { p.kind = kb.dataset.kind; renderEditor(); commit(); return; }
     const vb = e.target.closest('[data-valign]');
     if (vb) { p.valign = vb.dataset.valign; editor.querySelectorAll('[data-valign]').forEach((b) => b.setAttribute('aria-pressed', String(b === vb))); commit(); return; }
     const fxb = e.target.closest('[data-effect]');
@@ -740,6 +781,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const l = { ...labelDefaults, ...labelOptions(j), parts: [] };
     for (const p of Array.isArray(j.parts) ? j.parts : []) {
       if (p && typeof p.text === 'string') l.parts.push(textPart({ ...textOptions(p), text: p.text }));
+      else if (p && (typeof p.qr === 'string' || typeof p.barcode === 'string')) l.parts.push(codePart({ kind: typeof p.qr === 'string' ? 'qr' : 'bar', data: p.qr ?? p.barcode, invert: flag(p.invert) }));
       else if (p) {
         const src = await pictureFrom(p);
         if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none', dir: textOptions(p).dir ?? 90, valign: textOptions(p).valign || 'middle' }));
@@ -760,7 +802,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   async function linkForLabel() {
-    const j = { parts: label.parts.map((p) => (p.type === 'text'
+    const j = { parts: label.parts.map((p) => (p.type === 'code' ? { [p.kind === 'bar' ? 'barcode' : 'qr']: p.data, ...(p.invert && { invert: true }) } : p.type === 'text'
       ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
       : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];

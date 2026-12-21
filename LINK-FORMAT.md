@@ -111,3 +111,10 @@ Text parts can hold tokens that are filled in when the label is drawn and again 
 | `{n}` | A number. With copies above 1 each copy is printed with the next number |
 
 Whole-label options: `dates` sets the style (`d mon y` = 21 Dec 2026, `d mon`, `dow d mon`, `dd/mm/yy`, `mon y`, `y-mm-dd`) and `number` sets the next number (default 1).
+
+## QR codes and barcodes
+
+A code part is `{"qr": "text or link"}` or `{"barcode": "text"}`, with optional `invert`.
+
+- QR codes use one printer dot per module. The tape fits up to version 3 (29 × 29), which is about 50 characters with low error correction. Short links scan best.
+- Barcodes are Code 128 (set B, or set C for an even number of digits) with 2 dots per module, at full height. They hold printable ASCII only.
