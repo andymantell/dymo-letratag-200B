@@ -64,3 +64,31 @@ test('saves a label and reloads it from the list', async ({ page }) => {
   await page.click('#saved [data-use="0"]');
   await expect.poll(() => chipNames(page)).toEqual(['Shed']);
 });
+
+test('undo and redo step through changes', async ({ page }) => {
+  await openLabel(page, { parts: [{ text: 'One' }] });
+  await expect(page.locator('#undo')).toBeDisabled();
+  await page.click('#addText');
+  await page.fill('#partText', 'Two');
+  await page.waitForTimeout(800);
+  await page.click('[data-effect="outline"]');
+  await expect.poll(() => chipNames(page)).toEqual(['One', 'Two']);
+
+  await page.click('#undo'); // effect
+  await expect(page.locator('[data-effect="none"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#undo'); // added text
+  await expect.poll(() => chipNames(page)).toEqual(['One']);
+  await expect(page.locator('#undo')).toBeDisabled();
+
+  await page.click('#redo');
+  await expect.poll(() => chipNames(page)).toEqual(['One', 'Two']);
+  // keyboard shortcuts outside text fields
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => chipNames(page)).toEqual(['One']);
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(() => chipNames(page)).toEqual(['One', 'Two']);
+  // a new change clears redo
+  await page.click('[data-act="delete"]');
+  await expect(page.locator('#redo')).toBeDisabled();
+});

@@ -319,7 +319,29 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   let raf = 0;
   const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
-  const commit = () => { store('lt.current', label); redraw(); };
+  // ---------- undo / redo ----------
+  // Snapshots of the label. Changes less than 700 ms apart (typing, sliders) count as one step.
+  const undoLog = { past: [], future: [], now: undefined, at: 0 };
+  function remember() {
+    const snap = JSON.stringify(label);
+    if (undoLog.now === undefined) { undoLog.now = snap; return; }
+    if (snap === undoLog.now) return;
+    const t = Date.now();
+    if (t - undoLog.at > 700 || !undoLog.past.length) { undoLog.past.push(undoLog.now); if (undoLog.past.length > 100) undoLog.past.shift(); }
+    undoLog.at = t; undoLog.now = snap; undoLog.future = [];
+    syncUndo();
+  }
+  function travel(from, to) {
+    if (!from.length) return;
+    to.push(undoLog.now); undoLog.now = from.pop(); undoLog.at = 0;
+    label = JSON.parse(undoLog.now);
+    if (!label.parts.some((p) => p.id === selectedId)) selectedId = label.parts[0]?.id ?? null;
+    syncLabelUI(); renderEditor(); store('lt.current', label); redraw(); syncUndo();
+  }
+  const undo = () => travel(undoLog.past, undoLog.future);
+  const redo = () => travel(undoLog.future, undoLog.past);
+  function syncUndo() { $('undo').disabled = !undoLog.past.length; $('redo').disabled = !undoLog.future.length; }
+  const commit = () => { store('lt.current', label); remember(); redraw(); };
 
   // ---------- parts bar ----------
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -384,6 +406,15 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const style = cur?.type === 'text' ? { font: cur.font, bold: cur.bold, italic: cur.italic } : {};
     insertAfterSelected(textPart({ ...style, text: 'Text' }));
     const t = $('partText'); if (t) { t.focus(); t.select(); }
+  });
+  $('undo').addEventListener('click', undo);
+  $('redo').addEventListener('click', redo);
+  addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.target.closest?.('textarea, input:not([type=checkbox]):not([type=range])')) return; // let fields undo their own typing
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
   });
   $('addPicture').addEventListener('click', () => { $('img').dataset.mode = 'add'; $('img').click(); });
 
