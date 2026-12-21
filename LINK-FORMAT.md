@@ -99,3 +99,15 @@ The same label as a gzipped link, in Python:
 import base64, gzip
 link = "https://andymantell.github.io/dymo-letratag-200B/#svgz=" + base64.urlsafe_b64encode(gzip.compress(svg.encode())).decode().rstrip("=")
 ```
+
+## Dates and numbers in text
+
+Text parts can hold tokens that are filled in when the label is drawn and again when you press Print:
+
+| Token | Meaning |
+|---|---|
+| `{date}` | Today |
+| `{date+10d}`, `{date+2w}`, `{date+3m}`, `{date+1y}` | Days, weeks, months or years from today (a month after 31 Jan is the end of Feb) |
+| `{n}` | A number. With copies above 1 each copy is printed with the next number |
+
+Whole-label options: `dates` sets the style (`d mon y` = 21 Dec 2026, `d mon`, `dow d mon`, `dd/mm/yy`, `mon y`, `y-mm-dd`) and `number` sets the next number (default 1).

@@ -25,7 +25,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   let nextId = 1;
   const textPart = (o = {}) => ({ id: nextId++, type: 'text', text: '', font: 'Inter', bold: true, italic: false, size: 100, spacing: 0, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
   const imagePart = (o = {}) => ({ id: nextId++, type: 'image', src: '', size: 100, dither: false, invert: false, effect: 'none', dir: 90, valign: 'middle', ...o });
-  const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false };
+  const labelDefaults = { gap: 2, pad: 4, fixed: 0, align: 'center', threshold: 50, invert: false, frame: false, dates: 'd mon y', counter: 1 };
   const freshLabel = () => ({ ...labelDefaults, parts: [textPart({ text: 'Spare keys' })] });
 
   // Older versions stored { before, text, img, font, ... }; convert those.
@@ -89,9 +89,44 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   // Returns { w, bits } where bits is a Uint8Array of w * H (1 = black), drawn in rows 0..H-1.
+  // ---------- dates and numbers ----------
+  // Text can hold {date}, {date+3d}, {date+2w}, {date+6m}, {date+1y} and {n}. They're filled in
+  // whenever the label is drawn, so a printed date is always worked out on the day you print.
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const DATE_FORMATS = {
+    'd mon y': (d) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`,
+    'd mon': (d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`,
+    'dow d mon': (d) => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`,
+    'dd/mm/yy': (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(2)}`,
+    'mon y': (d) => `${MONTHS[d.getMonth()]} ${d.getFullYear()}`,
+    'y-mm-dd': (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+  };
+  const today = () => (window.__today ? new Date(window.__today) : new Date()); // tests can pin the date
+  function addTime(d, n, unit) {
+    const r = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    if (unit === 'd') r.setDate(r.getDate() + n);
+    else if (unit === 'w') r.setDate(r.getDate() + 7 * n);
+    else {
+      // months and years land on the same day, or the last day of a shorter month
+      const months = unit === 'm' ? n : 12 * n, day = r.getDate();
+      r.setDate(1); r.setMonth(r.getMonth() + months);
+      r.setDate(Math.min(day, new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate()));
+    }
+    return r;
+  }
+  let printNumber = null; // the number for {n} while printing numbered copies
+  const hasTokens = (t) => /\{(date|n)\b/i.test(t || '');
+  function fillTokens(t) {
+    const fmt = DATE_FORMATS[label.dates] || DATE_FORMATS['d mon y'];
+    return String(t || '')
+      .replace(/\{date(?:\s*([+-])\s*(\d+)\s*([dwmy]))?\}/gi, (_, sign, n, unit) => fmt(n ? addTime(today(), (sign === '-' ? -1 : 1) * +n, unit.toLowerCase()) : today()))
+      .replace(/\{n\}/gi, () => String(printNumber ?? label.counter ?? 1));
+  }
+
   function renderText(p, cut) {
     ensureFont(p);
-    const lines = monoEmoji(p.text || '').replace(/\s+$/, '').split('\n').slice(0, 3);
+    const lines = monoEmoji(fillTokens(p.text)).replace(/\s+$/, '').split('\n').slice(0, 3);
     if (!lines.some((l) => l.trim())) return { w: 0, bits: new Uint8Array(0) };
     const n = lines.length;
     const meas = document.createElement('canvas').getContext('2d');
@@ -240,7 +275,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   // Cache part renders so dragging and typing stay quick.
   const cache = new Map();
   function renderPart(p, cut) {
-    const key = JSON.stringify({ ...p, id: 0, cut, XR, ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40), p.text || ' ') });
+    const key = JSON.stringify({ ...p, id: 0, cut, XR, filled: hasTokens(p.text) ? fillTokens(p.text) : '', ready: p.type === 'image' ? !!getImage(p.src) : document.fonts.check(fontString(p, 40), p.text || ' ') });
     const hit = cache.get(p.id);
     if (hit && hit.key === key) return hit.r;
     // inverted parts shrink a little so the block keeps a 2-dot border above and below
@@ -345,7 +380,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   // ---------- parts bar ----------
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const partName = (p) => (p.type === 'image' ? 'Picture' : (p.text || '').replace(/\n/g, ' / ').trim() || 'Empty text');
+  const partName = (p) => (p.type === 'image' ? 'Picture' : fillTokens(p.text).replace(/\n/g, ' / ').trim() || 'Empty text');
   function renderChips() {
     const html = label.parts.map((p) => `<button class="chip" data-part="${p.id}" aria-pressed="${p.id === selectedId}">${
       p.type === 'image' && p.src ? `<img src="${esc(p.src)}" alt="">` : ''}<span>${esc(partName(p))}</span></button>`).join('');
@@ -481,6 +516,15 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       box.innerHTML = `<h2>Text part</h2>
         <label for="partText">Up to three lines</label>
         <textarea id="partText" spellcheck="false">${esc(p.text)}</textarea>
+        <div class="row inserts" style="margin-top:8px">
+          <button data-insert="{date}">+ Today</button>
+          <span class="datein"><button data-act="dateIn">+ Date in</button><input id="dateN" type="number" min="1" max="999" value="3" aria-label="How many"><select id="dateUnit" aria-label="Days, weeks, months or years"><option value="d">days</option><option value="w">weeks</option><option value="m" selected>months</option><option value="y">years</option></select></span>
+          <button data-insert="{n}" title="A number that goes up by one for each copy">+ Number</button>
+        </div>
+        <p class="note" style="margin:6px 0 0">Dates are worked out when you print. Change the style under Whole label.</p>
+        <details class="freezer"><summary>Freezer times</summary>
+          <p class="note">Best quality at −18 °C; food stays safe longer. Mince 3–4 mo · steak, chops, joints 4–12 mo · chicken pieces 9 mo, whole 12 mo · cooked meat 2–6 mo · soup, stew 2–3 mo · white fish 6–8 mo · oily fish 2–3 mo · sausages, pizza 1–2 mo · bacon 1 mo. <a href="https://www.foodsafety.gov/food-safety-charts/cold-food-storage-charts" target="_blank" rel="noopener">Source</a></p>
+        </details>
         <div class="row">
           <div class="seg" role="group" aria-label="Style">
             <button data-act="bold" aria-pressed="${p.bold}"><b>B</b></button>
@@ -533,6 +577,13 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   editor.addEventListener('click', (e) => {
     const p = selected(); if (!p) return;
     const f = e.target.closest('[data-font]');
+    const ins = e.target.closest('[data-insert]') ? e.target.closest('[data-insert]').dataset.insert
+      : e.target.closest('[data-act="dateIn"]') ? `{date+${Math.max(1, parseInt($('dateN').value, 10) || 1)}${$('dateUnit').value}}` : null;
+    if (ins) {
+      const ta = $('partText'), a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
+      ta.value = ta.value.slice(0, a) + ins + ta.value.slice(b);
+      p.text = ta.value; ta.focus(); ta.setSelectionRange(a + ins.length, a + ins.length); commit(); return;
+    }
     const vb = e.target.closest('[data-valign]');
     if (vb) { p.valign = vb.dataset.valign; editor.querySelectorAll('[data-valign]').forEach((b) => b.setAttribute('aria-pressed', String(b === vb))); commit(); return; }
     const fxb = e.target.closest('[data-effect]');
@@ -561,11 +612,13 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const fits = !(label.fixed > 0);
     document.querySelectorAll('[data-align]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.align === label.align)); b.disabled = fits; });
     $('alignNote').hidden = !fits;
-    for (const k of ['gap', 'pad', 'fixed', 'threshold']) $(k).value = label[k];
+    for (const k of ['gap', 'pad', 'fixed', 'threshold', 'dates', 'counter']) $(k).value = label[k];
     for (const k of ['invert', 'frame']) $(k).checked = label[k];
     $('thresholdV').textContent = `${label.threshold}%`;
   }
   document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => { label.align = b.dataset.align; syncLabelUI(); commit(); }));
+  $('dates').addEventListener('change', (e) => { label.dates = e.target.value; renderChips(); commit(); });
+  $('counter').addEventListener('input', (e) => { const v = parseInt(e.target.value, 10); label.counter = Number.isFinite(v) ? v : 1; commit(); });
   for (const k of ['gap', 'pad', 'fixed', 'threshold']) $(k).addEventListener('input', (e) => {
     const v = parseFloat(e.target.value); label[k] = Number.isFinite(v) ? v : labelDefaults[k]; $('thresholdV').textContent = `${label.threshold}%`; if (k === 'fixed') syncLabelUI(); commit();
   });
@@ -649,6 +702,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if ('darkness' in o) l.threshold = num(o.darkness, 20, 80, 50);
     if ('invert' in o) l.invert = flag(o.invert);
     if ('border' in o) l.frame = flag(o.border);
+    if ('dates' in o && DATE_FORMATS[String(o.dates).toLowerCase()]) l.dates = String(o.dates).toLowerCase();
+    if ('number' in o) l.counter = num(o.number, 0, 999999, 1) | 0;
     if ('copies' in o) $('copies').value = num(o.copies, 1, 20, 1) | 0;
     return l;
   }
@@ -710,6 +765,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
     if (label.frame) j.border = true;
+    if (label.dates !== labelDefaults.dates) j.dates = label.dates;
+    if (label.counter !== labelDefaults.counter) j.number = label.counter;
     if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;
     const copies = parseInt($('copies').value, 10) || 1;
     if (copies > 1) j.copies = copies;
@@ -725,7 +782,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (i < 1) continue;
       try { q[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch { q[part.slice(0, i)] = part.slice(i + 1); }
     }
-    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies', 'effect', 'valign', 'dir'];
+    const FLAT = ['svg', 'svg64', 'svgz', 'png', 'before', 'text', 'font', 'align', 'bold', 'italic', 'size', 'spacing', 'gap', 'pad', 'fixed', 'darkness', 'invert', 'border', 'dither', 'copies', 'effect', 'valign', 'dir', 'dates', 'number'];
     const isJSON = 'label' in q || 'labelz' in q || 'label64' in q;
     if (!isJSON && !FLAT.some((k) => k in q)) return;
     history.replaceState(null, '', location.pathname + location.search);
@@ -840,23 +897,41 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     }
   }
 
+  // Send one job and wait for the printer's reply code (null if it never answers).
+  async function printOne(bitmap, copies) {
+    const job = forPrinter(bitmap);
+    const body = buildBody(job.bits, job.width, { copies });
+    const reply = new Promise((r) => { waiter = r; setTimeout(() => { if (waiter === r) { waiter = null; r(null); } }, 20000); });
+    await sendJob(body);
+    return reply;
+  }
+
   async function print() {
-    if (!lastBitmap) draw();
     if (!tx && !(await connect())) return;
     const copies = Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
-    const job = forPrinter(lastBitmap);
-    const body = buildBody(job.bits, job.width, { copies });
+    // with {n} in the label each copy is its own job, numbered from the Number start
+    const numbered = label.parts.some((p) => p.type === 'text' && /\{n\}/i.test(p.text || ''));
     $('print').disabled = true;
-    status('Printing…');
     try {
-      const reply = new Promise((r) => { waiter = r; setTimeout(() => { if (waiter === r) { waiter = null; r(null); } }, 20000); });
-      await sendJob(body);
-      const code = await reply;
+      let code = null;
+      if (numbered) {
+        for (let i = 0; i < copies; i++) {
+          printNumber = label.counter + i; cache.clear(); draw();
+          status(`Printing ${i + 1} of ${copies}…`);
+          code = await printOne(lastBitmap, 1);
+          if (code !== null && ![0, 1, 3].includes(code)) break;
+        }
+        printNumber = null; label.counter += copies; syncLabelUI(); cache.clear(); commit();
+      } else {
+        draw(); // dates are worked out now, at print time
+        status('Printing…');
+        code = await printOne(lastBitmap, copies);
+      }
       if (code === null) status('Sent, but the printer didn’t confirm. Check the label, and the Bluetooth log under Printer.');
       else status(`${STATUS_TEXT[code] || `Printer replied with code ${code}`}.`, ![0, 1, 3].includes(code));
     } catch (err) {
       status(`Print failed: ${err.message}`, true); log(`Error: ${err.message}`);
-    } finally { $('print').disabled = false; }
+    } finally { printNumber = null; $('print').disabled = false; }
   }
 
   $('connect').addEventListener('click', () => { if (device?.gatt?.connected) { device.gatt.disconnect(); } else connect(); });
