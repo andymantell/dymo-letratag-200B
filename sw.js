@@ -10,7 +10,7 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== 'fonts').map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== 'fonts' && k !== 'shared').map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('message', (e) => {
@@ -19,8 +19,23 @@ self.addEventListener('message', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
+  // Something shared to the app from another app's share sheet (manifest share_target):
+  // keep it for the page, which picks it up from ./?shared and makes a label of it.
+  if (e.request.method === 'POST' && url.origin === location.origin && url.pathname.endsWith('/share')) {
+    e.respondWith((async () => {
+      const form = await e.request.formData();
+      const c = await caches.open('shared');
+      const image = form.get('image');
+      if (image && image.size) await c.put('./shared-image', new Response(image, { headers: { 'content-type': image.type || 'image/png' } }));
+      else await c.delete('./shared-image');
+      const text = JSON.stringify({ title: form.get('title') || '', text: form.get('text') || '', url: form.get('url') || '' });
+      await c.put('./shared-text', new Response(text, { headers: { 'content-type': 'application/json' } }));
+      return Response.redirect(new URL('./?shared', e.request.url).href, 303);
+    })());
+    return;
+  }
+  if (e.request.method !== 'GET') return;
   const isFont = url.host === 'fonts.googleapis.com' || url.host === 'fonts.gstatic.com';
   if (isFont) {
     // fonts: cache first, fill on first use
