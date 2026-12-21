@@ -52,6 +52,12 @@ button.icon[aria-expanded=true]{color:var(--acc)}
 .tape canvas{display:block;max-width:100%;height:auto;image-rendering:pixelated;image-rendering:crisp-edges}
 .meta{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;font-size:15px;color:#c9c9c4}
 .meta b{color:#fff;font-size:20px}
+/* tape colour: only changes the preview, to match the cassette in the printer */
+.tapes{display:flex;gap:6px;align-items:center}
+.stage .tapes button[data-tape]{width:26px;height:26px;min-height:0;padding:0;border-radius:50%;border:2px solid #4a4a4e;background:var(--c)}
+.stage .tapes button[data-tape][aria-checked=true]{border-color:#fff;box-shadow:0 0 0 2px #f5c400}
+.stage .tapes button.clear[data-tape],.tape.clear{background:repeating-conic-gradient(#d9d9d4 0 25%,#f4f4f0 0 50%) 0 0/10px 10px}
+.stage .tapes button.metal[data-tape],.tape.metal{background:linear-gradient(160deg,#e3e5e7,#a9adb1 45%,#d6d8da 60%,#9ea2a6)}
 .printbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 button,select,input,textarea{font:inherit;color:inherit}
 button{min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--field);cursor:pointer;font-weight:600}
@@ -194,6 +200,7 @@ button.danger{color:var(--bad)}
     <p class="hint">Tap a part to edit it. Drag a part, on the label or in the row above, to move it.</p>
     <div class="meta">
       <span>About <b id="len">0</b> mm long · <span id="dots">0</span> columns</span>
+      <div class="tapes" id="tapes" role="radiogroup" aria-label="Tape colour"></div>
       <div class="printbar">
         <label for="copies" style="color:#c9c9c4;margin:0">Copies</label>
         <input id="copies" type="number" min="1" max="20" value="1" style="width:84px;background:#38383b;color:#fff;border-color:#4a4a4e">

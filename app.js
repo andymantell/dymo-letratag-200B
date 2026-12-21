@@ -389,6 +389,30 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   let dragging = null; // { id }
+  // The LetraTag cassettes Dymo sells (dymo.eu, all black print): the preview shows your
+  // tape's colour. Remembered on this device, not part of the label.
+  const TAPES = [
+    { id: 'white', name: 'White (paper, plastic or iron-on)', c: '#fbfbf7' },
+    { id: 'yellow', name: 'Yellow', c: '#f6d330', sel: '#1f5fd1' },
+    { id: 'red', name: 'Red', c: '#d6352f' },
+    { id: 'green', name: 'Green', c: '#3e9e4d' },
+    { id: 'blue', name: 'Blue', c: '#2d6cc0' },
+    { id: 'metal', name: 'Metallic grey', c: '#c2c5c8', css: 'metal' },
+    { id: 'clear', name: 'Clear', c: null, css: 'clear' },
+  ];
+  let tape = TAPES.find((t) => t.id === (() => { try { return localStorage.getItem('lt.tape'); } catch { return null; } })()) || TAPES[0];
+  function setTape(t) {
+    tape = t;
+    try { localStorage.setItem('lt.tape', t.id); } catch {}
+    const box = $('tape');
+    box.classList.toggle('metal', t.css === 'metal'); box.classList.toggle('clear', t.css === 'clear');
+    box.style.background = t.css ? '' : t.c;
+    for (const b of $('tapes').children) b.setAttribute('aria-checked', String(b.dataset.tape === t.id));
+    redraw();
+  }
+  $('tapes').innerHTML = TAPES.map((t) => `<button type="button" role="radio" data-tape="${t.id}" class="${t.css || ''}" style="--c:${t.c || 'transparent'}" aria-label="${t.name} tape" title="${t.name}"></button>`).join('');
+  $('tapes').addEventListener('click', (e) => { const b = e.target.closest('[data-tape]'); if (b) setTape(TAPES.find((t) => t.id === b.dataset.tape)); });
+
   function draw() {
     const bm = renderBitmap();
     lastBitmap = bm;
@@ -397,7 +421,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     c.width = bm.width * cw; c.height = HEAD_ROWS * SCALE;
     c.style.width = `${bm.width * cw}px`;
     const g = c.getContext('2d');
-    g.fillStyle = '#fbfbf7'; g.fillRect(0, 0, c.width, c.height);
+    g.clearRect(0, 0, c.width, c.height); // the tape colour shows through from behind
     g.fillStyle = '#111';
     for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < bm.width; x++) {
       if (bm.bits[y * bm.width + x]) g.fillRect(x * cw, y * SCALE, cw, SCALE);
@@ -406,7 +430,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const sel = layout.find((l) => l.id === selectedId);
     if (sel) {
       const pad = 3 * SCALE;
-      g.strokeStyle = dragging ? '#ff8a00' : '#f5c400';
+      g.strokeStyle = dragging ? '#ff8a00' : tape.sel || '#f5c400';
       g.lineWidth = Math.max(3, SCALE);
       g.setLineDash(dragging ? [] : [3 * SCALE, 2 * SCALE]);
       g.strokeRect(sel.x * cw - pad / 2, 2, Math.max(sel.w, 4 * XR) * cw + pad, c.height - 4);
@@ -1252,6 +1276,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('infoBtn').setAttribute('aria-expanded', String(open));
   });
   syncLabelUI(); renderEditor(); renderSaved(); checkSupport();
+  setTape(tape);
   draw();
   remember(); // the label you had open is the first undo step, so a link or a share can be undone
   importFromHash();
