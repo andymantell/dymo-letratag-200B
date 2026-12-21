@@ -81,3 +81,12 @@ test('the fade compass appears for gradient fills and sets the direction', async
   await page.click('[data-effect="outline"]');
   await expect(page.locator('.compass-wrap')).toBeHidden();
 });
+
+test('the direction buttons turn text', async ({ page }) => {
+  await openLabel(page, { parts: [{ text: 'Turn' }] });
+  const before = Number(await page.textContent('#dots'));
+  await page.click('[data-rotate="90"]');
+  await expect(page.locator('[data-rotate="90"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => Number(await page.textContent('#dots'))).toBeLessThan(before);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('lt.current')).parts[0].rotate)).toBe(90);
+});

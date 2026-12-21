@@ -43,6 +43,7 @@ Opening a link replaces the current label. Nothing prints until you press **Prin
 | `invert` | true for this part only in white on black | false |
 | `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, and the gradient fills fade, halftone, lines and speckle (set their direction with `dir`), mirror, flip (upside down) | none |
 | `valign` | Vertical position when `size` is under 100: top, middle or bottom | middle |
+| `rotate` | Text only: 90 turns the text to read top to bottom across the tape, 270 bottom to top | 0 |
 | `dir` | Gradient fade direction: a compass point (n, ne, e, se, s, sw, w, nw) or degrees (0 = up, 90 = right). The fill is darkest at the opposite end | e (90) |
 
 **Picture part.** Give exactly one of `svgz` (gzipped then base64url), `svg64` (base64url), `svg` (the SVG text) or `png` (base64url).

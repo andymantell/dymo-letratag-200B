@@ -47,6 +47,21 @@ test('gradient fills fade towards the compass direction', async ({ page }) => {
   expect(inkCount(south, [1, 12])).toBeGreaterThan(inkCount(south, [19, 31]));
 });
 
+test('turned text runs across the tape, and 90 and 270 are half a turn apart', async ({ page }) => {
+  const flat = await render(page, { parts: [{ text: 'SHELF' }], pad: 0 });
+  const down = await render(page, { parts: [{ text: 'SHELF', rotate: 90 }], pad: 0 });
+  const up = await render(page, { parts: [{ text: 'SHELF', rotate: 270 }], pad: 0 });
+  expect(down.width).toBeLessThan(flat.width / 2);
+  const rows = inkRows(down);
+  expect(rows.bottom - rows.top).toBeGreaterThan(24); // the word spans the tape
+  expect(down.width).toBe(up.width);
+  let same = 0, total = 0;
+  for (let x = 0; x < down.width; x++) for (let y = 1; y <= 30; y++) {
+    total++; if (down.pixel(x, y) === up.pixel(down.width - 1 - x, 31 - y)) same++;
+  }
+  expect(same / total).toBeGreaterThan(0.93);
+});
+
 test('effects also apply to pictures', async ({ page }) => {
   const solid = inkCount(await render(page, { parts: [{ svg: circle() }] }));
   const outline = inkCount(await render(page, { parts: [{ svg: circle(), effect: 'outline' }] }));
