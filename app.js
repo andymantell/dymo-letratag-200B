@@ -419,7 +419,6 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const c = $('preview');
     const cw = SCALE / XR; // preview pixels per column
     c.width = bm.width * cw; c.height = HEAD_ROWS * SCALE;
-    c.style.width = `${bm.width * cw}px`;
     const g = c.getContext('2d');
     g.clearRect(0, 0, c.width, c.height); // the tape colour shows through from behind
     g.fillStyle = '#111';
@@ -515,6 +514,16 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   function select(id) {
     selectedId = id;
     renderEditor(); redraw();
+    requestAnimationFrame(() => requestAnimationFrame(showSelected));
+  }
+  // scroll a long label so the selected part is on screen
+  function showSelected() {
+    const l = layout.find((p) => p.id === selectedId), c = $('preview'), wrap = c.closest('.tape-wrap');
+    if (!l || !lastBitmap || wrap.scrollWidth <= wrap.clientWidth) return;
+    const r = c.getBoundingClientRect(), k = r.width / lastBitmap.width;
+    const left = r.left - wrap.getBoundingClientRect().left + wrap.scrollLeft + l.x * k, right = left + l.w * k;
+    if (left < wrap.scrollLeft) wrap.scrollLeft = left - 16;
+    else if (right > wrap.scrollLeft + wrap.clientWidth) wrap.scrollLeft = right - wrap.clientWidth + 16;
   }
 
   function insertAfterSelected(part) {
@@ -559,17 +568,25 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     }
     return best;
   }
+  // A long label scrolls sideways at full size. Pressing the selected part drags it; pressing
+  // anywhere else scrolls the label (and a tap without moving selects that part).
   let press = null;
+  const wrap = document.querySelector('.tape-wrap');
   $('preview').addEventListener('pointerdown', (e) => {
-    const hit = partAt(dotAt(e)); if (!hit) return;
-    press = { id: hit.id, x0: e.clientX, moved: false };
-    if (selectedId !== hit.id) select(hit.id);
+    const hit = partAt(dotAt(e));
+    press = { id: hit?.id ?? null, drag: !!hit && hit.id === selectedId, x0: e.clientX, scroll0: wrap.scrollLeft, moved: false };
     $('preview').setPointerCapture(e.pointerId);
   });
   $('preview').addEventListener('pointermove', (e) => {
     if (!press) return;
     if (!press.moved && Math.abs(e.clientX - press.x0) < 8) return;
-    press.moved = true; dragging = { id: press.id };
+    press.moved = true;
+    if (!press.drag) { wrap.scrollLeft = press.scroll0 - (e.clientX - press.x0); return; }
+    dragging = { id: press.id };
+    // near the edge of a scrolled label, scroll along with the drag
+    const w = wrap.getBoundingClientRect();
+    if (e.clientX < w.left + 32) wrap.scrollLeft -= 12;
+    else if (e.clientX > w.right - 32) wrap.scrollLeft += 12;
     // live reorder: move the part past any neighbour whose midpoint the pointer crosses
     const x = dotAt(e);
     const i = label.parts.findIndex((p) => p.id === press.id);
@@ -579,7 +596,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     else if (next && L(next.id) && x > L(next.id).x + L(next.id).w / 2) { label.parts.splice(i, 2, next, label.parts[i]); commit(); }
     else redraw();
   });
-  const endPress = () => { if (press) { press = null; dragging = null; redraw(); } };
+  const endPress = (e) => {
+    if (!press) return;
+    if (!press.moved && e.type === 'pointerup' && press.id !== null && press.id !== selectedId) select(press.id);
+    press = null; dragging = null; redraw();
+  };
   $('preview').addEventListener('pointerup', endPress);
   $('preview').addEventListener('pointercancel', endPress);
 
