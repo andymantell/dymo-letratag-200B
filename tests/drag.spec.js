@@ -38,3 +38,33 @@ test('dragging a chip reorders parts and a tap still selects', async ({ page }) 
   await expect.poll(() => selectedChip(page)).toBe('BBB');
   expect(await page.evaluate(() => String(getSelection()))).toBe('');
 });
+
+const long = { parts: [{ text: 'Go' }, { text: 'A long label that keeps going and going and going' }, { text: 'End' }] };
+const scrollLeft = (page) => page.$eval('.tape-wrap', (w) => w.scrollLeft);
+
+test('a long label scrolls sideways at full size instead of shrinking', async ({ page }) => {
+  await openLabel(page, long);
+  const m = await page.$eval('.tape-wrap', (w) => ({ sw: w.scrollWidth, cw: w.clientWidth, h: document.getElementById('preview').getBoundingClientRect().height }));
+  expect(m.sw).toBeGreaterThan(m.cw);
+  expect(m.h).toBeGreaterThanOrEqual(96);
+  // dragging away from the selected part scrolls the label, and changes nothing
+  const r = await page.$eval('.tape-wrap', (c) => { const b = c.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+  await drag(page, { x: r.x + r.w * 0.9, y: r.y + r.h / 2 }, { x: r.x + r.w * 0.2, y: r.y + r.h / 2 });
+  await expect.poll(() => scrollLeft(page)).toBeGreaterThan(50);
+  expect(await chipNames(page)).toEqual(['Go', long.parts[1].text, 'End']);
+  expect(await selectedChip(page)).toBe('Go');
+});
+
+test('choosing a part off screen scrolls it into view, and a tap on the label selects', async ({ page }) => {
+  await openLabel(page, long);
+  expect(await scrollLeft(page)).toBe(0);
+  await page.locator('#chips .chip').nth(2).click();
+  await expect.poll(() => scrollLeft(page)).toBeGreaterThan(50);
+  const end = await page.$eval('.tape-wrap', (w) => { const b = w.getBoundingClientRect(); return { x: b.right - 40, y: b.y + b.height / 2 }; });
+  expect(await selectedChip(page)).toBe('End');
+  await page.locator('#chips .chip').nth(0).click();
+  await expect.poll(() => scrollLeft(page)).toBeLessThan(200);
+  // tap the far right of the visible label: the middle part
+  await page.mouse.click(end.x, end.y);
+  await expect.poll(() => selectedChip(page)).toBe(long.parts[1].text);
+});
