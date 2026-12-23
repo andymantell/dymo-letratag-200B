@@ -33,7 +33,7 @@ test('a labels link loads a queue, and Print all prints each label with its own 
   await fakePrinter(page);
   await open(page, pictures);
   await expect(status(page)).toHaveText('3 labels loaded from link. Check the previews, then press Print all.');
-  expect(await names(page)).toEqual(['Label 1: One', 'Label 2: Two', 'Label 3: Three']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: One', 'Label 2: Two', 'Label 3: Three']);
   await expect(page.locator('#queueCount')).toHaveText('Label 1 of 3');
   await expect(page.locator('#printAll')).toHaveText('Print all 3');
 
@@ -43,7 +43,7 @@ test('a labels link loads a queue, and Print all prints each label with its own 
   // the pictures alone differ too: each is the first 30 dots after the 4 mm margin, two columns a dot
   const picture = (j) => { let s = ''; for (let x = 64; x < 124; x++) for (let y = 0; y < 32; y++) s += j.pixel(x, y); return s; };
   expect(new Set(jobs.map(picture)).size).toBe(3);
-  expect(await names(page)).toEqual(['Label 1: One, printed', 'Label 2: Two, printed', 'Label 3: Three, printed']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: One, printed', 'Label 2: Two, printed', 'Label 3: Three, printed']);
 });
 
 test('each label prints the same from the queue as it does on its own', async ({ page }) => {
@@ -77,10 +77,10 @@ test('options next to labels apply to all of them unless a label sets its own', 
 test('{n} counts across the queue and moves on by the number printed', async ({ page }) => {
   await fakePrinter(page);
   await open(page, { number: 5, ...words('Box {n}', 'Bag {n}', 'Tin {n}') });
-  expect(await names(page)).toEqual(['Label 1: Box 5', 'Label 2: Bag 6', 'Label 3: Tin 7']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: Box 5', 'Label 2: Bag 6', 'Label 3: Tin 7']);
   await printAll(page, 'Printed 3 labels.');
   await expect(page.locator('#counter')).toHaveValue('8');
-  expect(await names(page)).toEqual(['Label 1: Box 8, printed', 'Label 2: Bag 9, printed', 'Label 3: Tin 10, printed']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: Box 8, printed', 'Label 2: Bag 9, printed', 'Label 3: Tin 10, printed']);
 
   // what came out matches the numbers shown
   const queued = (await printedJobs(page)).map(bits);
@@ -90,7 +90,7 @@ test('{n} counts across the queue and moves on by the number printed', async ({ 
 
 test("a label's own number restarts the count, and changing the number carries on down the queue", async ({ page }) => {
   await open(page, { labels: [{ parts: [{ text: '{n}' }] }, { parts: [{ text: '{n}' }] }, { parts: [{ text: '{n}' }], number: 50 }, { parts: [{ text: '{n}' }] }] });
-  expect(await names(page)).toEqual(['Label 1: 1', 'Label 2: 2', 'Label 3: 50', 'Label 4: 51']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: 1', 'Label 2: 2', 'Label 3: 50', 'Label 4: 51']);
   await page.fill('#counter', '20');
   await expect.poll(() => names(page)).toEqual(['Label 1: 20', 'Label 2: 21', 'Label 3: 50', 'Label 4: 51']);
 });
@@ -100,7 +100,7 @@ test('a printer error stops the run, and it carries on from the label that faile
   await open(page, { number: 5, ...words('A{n}', 'B{n}', 'C{n}') });
   await printAll(page, 'Stopped after 1 of 3: No label cassette inserted.');
   expect((await printedJobs(page)).length).toBe(2);
-  expect(await names(page)).toEqual(['Label 1: A5, printed', 'Label 2: B6', 'Label 3: C7']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: A5, printed', 'Label 2: B6', 'Label 3: C7']);
   await expect(page.locator('#queueCount')).toHaveText('Label 2 of 3 · 1 printed');
   await expect(page.locator('#printAll')).toHaveText('Print the other 2');
 
@@ -118,11 +118,11 @@ test('a stopped run survives a reload, and can start again from the first label'
   await open(page, words('A', 'B', 'C'));
   await printAll(page, 'Stopped after 1 of 3: No label cassette inserted.');
   await page.reload();
-  expect(await names(page)).toEqual(['Label 1: A, printed', 'Label 2: B', 'Label 3: C']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: A, printed', 'Label 2: B', 'Label 3: C']);
   await expect(page.locator('#queueCount')).toHaveText('Label 2 of 3 · 1 printed');
   await page.click('#queueReset');
   await expect(page.locator('#printAll')).toHaveText('Print all 3');
-  expect(await chipNames(page)).toEqual(['A']);
+  await expect.poll(() => chipNames(page)).toEqual(['A']);
 });
 
 test('labelz, label64 and label links load the same queue', async ({ page }) => {
@@ -171,7 +171,7 @@ test('stepping through edits one label at a time, and undo goes back to the labe
   await items(page).nth(2).click();
   await expect(page.locator('#queueNext')).toBeDisabled();
   await expect(page.locator('#frame')).not.toBeChecked();
-  expect(await names(page)).toEqual(['Label 1: A', 'Label 2: Changed', 'Label 3: C']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: A', 'Label 2: Changed', 'Label 3: C']);
   await page.click('#undo');
   await expect(page.locator('#queueCount')).toHaveText('Label 2 of 3');
   await page.click('#queuePrev');
@@ -186,7 +186,7 @@ test('Print this one prints and marks only the current label, with its own copie
   await expect(page.locator('#print')).toHaveText('Print this one');
   const job = await printAndCapture(page);
   expect(job.copies).toBe(3);
-  expect(await names(page)).toEqual(['Label 1: A5', 'Label 2: B6, printed', 'Label 3: C7']);
+  await expect.poll(() => names(page)).toEqual(['Label 1: A5', 'Label 2: B6, printed', 'Label 3: C7']);
   await page.click('#queueNext');
   await expect(page.locator('#copies')).toHaveValue('1');
   await printAll(page, 'Printed 2 labels.');
@@ -203,10 +203,10 @@ test('opening a single label closes the queue, and undo brings it back', async (
 
   await page.click('#queueClose');
   await expect(page.locator('#queueBox')).toBeHidden();
-  expect(await chipNames(page)).toEqual(['B']);
+  await expect.poll(() => chipNames(page)).toEqual(['B']);
   await page.reload();
   await expect(page.locator('#queueBox')).toBeHidden();
-  expect(await chipNames(page)).toEqual(['B']);
+  await expect.poll(() => chipNames(page)).toEqual(['B']);
 });
 
 test('the page is locked while the queue prints, then unlocked', async ({ page }) => {
