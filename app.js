@@ -634,25 +634,42 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     }
     return best;
   }
-  // A long label scrolls sideways at full size. Pressing the selected part drags it; pressing
-  // anywhere else scrolls the label (and a tap without moving selects that part).
+  // Long labels shrink to fit the screen, unless "Scroll long labels" is ticked (remembered on
+  // this device). Fitted, dragging a part moves it. Scrolling, every swipe scrolls, whichever part
+  // it starts on: touch scrolls natively and the mouse drags the label along. Chips still reorder.
   let press = null;
   const wrap = document.querySelector('.tape-wrap');
+  const scrolling = () => $('scrollLabel').checked;
+  function setScrolling(on) {
+    $('scrollLabel').checked = on;
+    wrap.classList.toggle('scroll', on);
+    $('hint').textContent = on
+      ? 'Tap a part to edit it. Swipe the label to scroll it. Drag a part in the row above to move it.'
+      : 'Tap a part to edit it. Drag a part, on the label or in the row above, to move it.';
+    if (on) showSelected(); else wrap.scrollLeft = 0;
+  }
+  $('scrollLabel').addEventListener('change', () => {
+    const on = scrolling();
+    try { localStorage.setItem('lt.scroll', on ? '1' : '0'); } catch {}
+    setScrolling(on);
+  });
+  setScrolling((() => { try { return localStorage.getItem('lt.scroll') === '1'; } catch { return false; } })());
   $('preview').addEventListener('pointerdown', (e) => {
     const hit = partAt(dotAt(e));
-    press = { id: hit?.id ?? null, drag: !!hit && hit.id === selectedId, x0: e.clientX, scroll0: wrap.scrollLeft, moved: false };
+    if (!hit && !scrolling()) return;
+    press = { id: hit?.id ?? null, x0: e.clientX, scroll0: wrap.scrollLeft, moved: false };
+    if (!scrolling() && selectedId !== hit.id) select(hit.id);
     $('preview').setPointerCapture(e.pointerId);
   });
   $('preview').addEventListener('pointermove', (e) => {
     if (!press) return;
     if (!press.moved && Math.abs(e.clientX - press.x0) < 8) return;
     press.moved = true;
-    if (!press.drag) { wrap.scrollLeft = press.scroll0 - (e.clientX - press.x0); return; }
+    if (scrolling()) {
+      if (e.pointerType === 'mouse') wrap.scrollLeft = press.scroll0 - (e.clientX - press.x0);
+      return;
+    }
     dragging = { id: press.id };
-    // near the edge of a scrolled label, scroll along with the drag
-    const w = wrap.getBoundingClientRect();
-    if (e.clientX < w.left + 32) wrap.scrollLeft -= 12;
-    else if (e.clientX > w.right - 32) wrap.scrollLeft += 12;
     // live reorder: move the part past any neighbour whose midpoint the pointer crosses
     const x = dotAt(e);
     const i = label.parts.findIndex((p) => p.id === press.id);
