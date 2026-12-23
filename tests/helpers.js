@@ -18,10 +18,11 @@ export const selectedChip = (page) => page.$eval('#chips .chip[aria-pressed=true
 
 /**
  * Replace Web Bluetooth with a fake LetraTag that records every packet and
- * answers each job with the given status code. Call before page.goto.
+ * answers each job with the given status code (or `replies[i]` for job i). Call before page.goto.
  */
-export async function fakePrinter(page, { reply = 0, advert = null } = {}) {
-  await page.addInitScript(({ code, advert }) => {
+export async function fakePrinter(page, { reply = 0, replies = [], advert = null } = {}) {
+  await page.addInitScript(({ code, replies, advert }) => {
+    let jobs = 0;
     const packets = [];
     window.__packets = packets;
     let listener = null, expected = null, got = 0;
@@ -38,7 +39,8 @@ export async function fakePrinter(page, { reply = 0, advert = null } = {}) {
         const last = bytes[bytes.length - 2] === 0x12 && bytes[bytes.length - 1] === 0x34;
         if (last) got -= 2;
         if (expected !== null && got >= expected) {
-          setTimeout(() => listener?.({ target: { value: new DataView(new Uint8Array([0x1b, 0x52, code]).buffer) } }), 10);
+          const answer = replies[jobs++] ?? code;
+          setTimeout(() => listener?.({ target: { value: new DataView(new Uint8Array([0x1b, 0x52, answer]).buffer) } }), 10);
         }
       },
     };
@@ -55,7 +57,7 @@ export async function fakePrinter(page, { reply = 0, advert = null } = {}) {
     Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => device }, configurable: true });
     // headless Chrome has no Bluetooth, so it also reports the feature as blocked
     if (document.featurePolicy) { const allows = document.featurePolicy.allowsFeature.bind(document.featurePolicy); document.featurePolicy.allowsFeature = (f) => f === 'bluetooth' || allows(f); }
-  }, { code: reply, advert });
+  }, { code: reply, replies, advert });
 }
 
 /** Press Print and decode what the fake printer received into a bitmap. */
@@ -80,6 +82,15 @@ export function decodeJob(packets) {
   const pixel = (x, y) => (data[x * 4 + 3 - (y >> 3)] >> (7 - (y & 7))) & 1;
   const copiesAt = body.findIndex((b, k) => b === 0x1b && body[k + 1] === 0x23);
   return { header, chunks, body, bodyLen, width, height, pixel, copies: copiesAt >= 0 && copiesAt < i ? body[copiesAt + 2] : 1 };
+}
+
+/** Every job the fake printer received, decoded, in order. */
+export async function printedJobs(page) {
+  const jobs = [];
+  for (const p of await page.evaluate(() => window.__packets)) {
+    if (p[0] === 0xff && p[1] === 0xf0) jobs.push([p]); else jobs.at(-1).push(p);
+  }
+  return jobs.map(decodeJob);
 }
 
 /** Count black dots, optionally limited to rows. */
