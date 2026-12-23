@@ -144,6 +144,20 @@ button.danger{color:var(--bad)}
 .update button.plain{background:transparent;border-color:var(--acc-ink);color:var(--acc-ink)}
 .update button.primary{background:var(--acc-ink);color:var(--acc);border-color:var(--acc-ink)}
 .side{display:flex;flex-direction:column;gap:24px}
+/* a queue of different labels, under the preview and Print */
+.queue{max-width:1240px;margin:18px auto 0;padding-top:16px;border-top:1px solid #4a4a4e}
+.queue[hidden]{display:none}
+.queue-head{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.queue-head h2{margin:0}.queue-title{display:flex;gap:10px;align-items:baseline;flex:1 1 230px;color:#c9c9c4}.queue-title h2{color:#efefea}
+@media(max-width:480px){.queue-head button{padding:0 12px}}
+.queue ol{position:relative;list-style:none;margin:12px 0 0;padding:0;max-height:290px;overflow-y:auto;scrollbar-width:thin}
+.stage .queue li button{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:5px 10px;border:2px solid transparent;background:transparent;text-align:left}
+.stage .queue li button[aria-current=true]{background:#38383b;border-color:var(--acc)}
+.queue .num{flex:0 0 1.6em;text-align:right;color:#c9c9c4;font-variant-numeric:tabular-nums}
+.queue canvas{height:32px;background:#fbfbf7;border-radius:2px;object-fit:contain;object-position:left}
+.queue .done{margin-left:auto;color:#5fd38a;font-weight:800;visibility:hidden}
+.queue .printed .done{visibility:visible}
+.queue .printed canvas{opacity:.55}
 @media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
 </style>
 </head>
@@ -210,6 +224,19 @@ button.danger{color:var(--bad)}
     <p id="status" role="status" aria-live="polite"></p>
     <p id="printerState" class="note" hidden></p>
     <div class="warn" id="btwarn"></div>
+  </div>
+  <div class="queue" id="queueBox" role="region" aria-labelledby="queueTitle" hidden>
+    <div class="queue-head">
+      <div class="queue-title"><h2 id="queueTitle">Queue</h2><span id="queueCount"></span></div>
+      <button id="queuePrev">← Previous</button>
+      <button id="queueNext">Next →</button>
+      <button class="primary" id="printAll">Print all</button>
+    </div>
+    <ol id="queueList"></ol>
+    <div class="row">
+      <button id="queueReset" hidden>Start again from label 1</button>
+      <button id="queueClose">Close queue</button>
+    </div>
   </div>
 </div>
 
@@ -279,7 +306,7 @@ button.danger{color:var(--bad)}
       <details style="margin-top:0">
       <summary><h2 style="margin:0">For AI assistants</h2></summary>
     <p class="note">An AI assistant can design a label and give you a link that opens it here, ready to print. Point it at <a href="llms.txt">llms.txt</a>, which explains the link format.</p>
-    <p class="note" style="overflow-wrap:anywhere">For agents, in short: open <code>https://andymantell.github.io/dymo-letratag-200B/#label=</code> followed by percent-encoded JSON, such as <code>{"parts":[{"text":"Spare keys","font":"Oswald"},{"svg":"&lt;svg viewBox='0 0 30 30'&gt;…&lt;/svg&gt;"}],"border":true}</code>. Pictures are black-only SVG, 30 units tall (1 unit = 1 dot). The person checks the preview and presses Print. See <a href="llms.txt">llms.txt</a> and <a href="LINK-FORMAT.md">LINK-FORMAT.md</a> for every option.</p>
+    <p class="note" style="overflow-wrap:anywhere">For agents, in short: open <code>https://andymantell.github.io/dymo-letratag-200B/#label=</code> followed by percent-encoded JSON, such as <code>{"parts":[{"text":"Spare keys","font":"Oswald"},{"svg":"&lt;svg viewBox='0 0 30 30'&gt;…&lt;/svg&gt;"}],"border":true}</code>. Pictures are black-only SVG, 30 units tall (1 unit = 1 dot). For a set of labels with different pictures or options, use <code>{"labels":[{"parts":[…]},{"parts":[…]}]}</code>; the person presses Print all. The person checks the preview and presses Print. See <a href="llms.txt">llms.txt</a> and <a href="LINK-FORMAT.md">LINK-FORMAT.md</a> for every option.</p>
       </details>
     </section>
   </div>

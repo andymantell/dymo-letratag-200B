@@ -53,6 +53,43 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   const loadJSON = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 
   let label = normalise(loadJSON('lt.current', null) || freshLabel());
+
+  // ---------- queue ----------
+  // A set of different labels, printed one after another. `label` is always the one being edited;
+  // queue[queueIndex].json is kept equal to it on every commit. Entries are never changed in place,
+  // so undo steps can share them. Copies and printed marks sit outside the undo history.
+  let queue = null;      // [{ uid, json }] or null for a single label
+  let queueIndex = 0;
+  let nextUid = 1;
+  const queueMeta = new Map(); // uid -> { copies, printed }
+  const metaAt = (i) => queueMeta.get(queue[i].uid);
+  // items: [{ label, copies, printed }]
+  function setQueue(items, index) {
+    queue = items.map(({ label: l, copies = 1, printed = false }) => {
+      const uid = nextUid++;
+      queueMeta.set(uid, { copies, printed });
+      return { uid, json: JSON.stringify(l) };
+    });
+    queueIndex = Math.min(queue.length - 1, Math.max(0, index | 0));
+    label = JSON.parse(queue[queueIndex].json);
+  }
+  function syncQueueItem() {
+    if (!queue) return;
+    const json = JSON.stringify(label);
+    if (queue[queueIndex].json !== json) queue = queue.with(queueIndex, { ...queue[queueIndex], json });
+  }
+  function saveCurrent() {
+    store('lt.current', label);
+    try {
+      if (!queue) localStorage.removeItem('lt.queue');
+      else localStorage.setItem('lt.queue', `{"index":${queueIndex},"items":[${queue.map((q, i) => `{"copies":${metaAt(i).copies},"printed":${metaAt(i).printed},"label":${q.json}}`).join(',')}]}`);
+    } catch {}
+  }
+  {
+    const kept = loadJSON('lt.queue', null);
+    if (Array.isArray(kept?.items) && kept.items.length) setQueue(kept.items.map((q) => ({ ...q, label: normalise(q.label) })), kept.index);
+  }
+
   let selectedId = label.parts[0]?.id ?? null;
   let saved = loadJSON('lt.saved', []);
   let lastBitmap = null; // { bits, width }
@@ -75,7 +112,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const im = images.get(src);
     if (im) return im.complete && im.naturalWidth ? im : null;
     const n = new Image();
-    n.onload = redraw;
+    n.onload = assetLoaded;
     n.src = src;
     images.set(src, n);
     return null;
@@ -87,7 +124,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     // Google Fonts splits Noto Emoji into many small files, so load the ones this text needs.
     if (document.fonts.check(f, t) || pendingFonts.has(f + t)) return;
     pendingFonts.add(f + t);
-    document.fonts.load(f, t).then(redraw, () => {});
+    document.fonts.load(f, t).then(assetLoaded, () => {});
   }
 
   // Returns { w, bits } where bits is a Uint8Array of w * H (1 = black), drawn in rows 0..H-1.
@@ -119,7 +156,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
   let printNumber = null; // the number for {n} while printing numbered copies
   let printLine = null;   // the list line for {line} while batch printing
-  const batchLines = () => String(label.batch || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const batchLines = (l = label) => String(l.batch || '').split('\n').map((l) => l.trim()).filter(Boolean);
   const usesLine = () => label.parts.some((p) => p.type === 'text' && /\{line\}/i.test(p.text || ''));
   const hasTokens = (t) => /\{(date|n|line)\b/i.test(t || '');
   function fillTokens(t) {
@@ -413,18 +450,24 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   $('tapes').innerHTML = TAPES.map((t) => `<button type="button" role="radio" data-tape="${t.id}" class="${t.css || ''}" style="--c:${t.c || 'transparent'}" aria-label="${t.name} tape" title="${t.name}"></button>`).join('');
   $('tapes').addEventListener('click', (e) => { const b = e.target.closest('[data-tape]'); if (b) setTape(TAPES.find((t) => t.id === b.dataset.tape)); });
 
+  // Draw a bitmap on a canvas, each dot cw × ch pixels.
+  function paint(c, bm, cw, ch) {
+    c.width = bm.width * cw; c.height = HEAD_ROWS * ch;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height); // the tape colour shows through from behind
+    g.fillStyle = '#111';
+    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < bm.width; x++) {
+      if (bm.bits[y * bm.width + x]) g.fillRect(x * cw, y * ch, cw, ch);
+    }
+    return g;
+  }
+
   function draw() {
     const bm = renderBitmap();
     lastBitmap = bm;
     const c = $('preview');
     const cw = SCALE / XR; // preview pixels per column
-    c.width = bm.width * cw; c.height = HEAD_ROWS * SCALE;
-    const g = c.getContext('2d');
-    g.clearRect(0, 0, c.width, c.height); // the tape colour shows through from behind
-    g.fillStyle = '#111';
-    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < bm.width; x++) {
-      if (bm.bits[y * bm.width + x]) g.fillRect(x * cw, y * SCALE, cw, SCALE);
-    }
+    const g = paint(c, bm, cw, SCALE);
     // outline the selected part
     const sel = layout.find((l) => l.id === selectedId);
     if (sel) {
@@ -437,33 +480,40 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('len').textContent = Math.round(bm.width / colsPerMm());
     $('dots').textContent = bm.width * stretch();
     renderChips();
+    renderQueue();
   }
 
   let raf = 0;
   const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
+  let assets = 0; // goes up when a picture or font arrives, so the queue previews know to redraw
+  const assetLoaded = () => { assets++; redraw(); };
   // ---------- undo / redo ----------
-  // Snapshots of the label. Changes less than 700 ms apart (typing, sliders) count as one step.
+  // Snapshots of the label (and the queue it belongs to). Changes less than 700 ms apart
+  // (typing, sliders) count as one step.
   const undoLog = { past: [], future: [], now: undefined, at: 0 };
+  const snapshot = () => ({ json: JSON.stringify(label), queue, queueIndex });
   function remember() {
-    const snap = JSON.stringify(label);
+    const snap = snapshot();
     if (undoLog.now === undefined) { undoLog.now = snap; return; }
-    if (snap === undoLog.now) return;
+    if (snap.json === undoLog.now.json && snap.queue === undoLog.now.queue) return;
     const t = Date.now();
     if (t - undoLog.at > 700 || !undoLog.past.length) { undoLog.past.push(undoLog.now); if (undoLog.past.length > 100) undoLog.past.shift(); }
     undoLog.at = t; undoLog.now = snap; undoLog.future = [];
     syncUndo();
   }
   function travel(from, to) {
-    if (!from.length) return;
+    if (!from.length || running) return;
     to.push(undoLog.now); undoLog.now = from.pop(); undoLog.at = 0;
-    label = JSON.parse(undoLog.now);
+    ({ queue, queueIndex } = undoLog.now);
+    label = JSON.parse(undoLog.now.json);
+    if (queue) $('copies').value = metaAt(queueIndex).copies;
     if (!label.parts.some((p) => p.id === selectedId)) selectedId = label.parts[0]?.id ?? null;
-    syncLabelUI(); renderEditor(); store('lt.current', label); redraw(); syncUndo();
+    syncLabelUI(); renderEditor(); saveCurrent(); redraw(); syncUndo();
   }
   const undo = () => travel(undoLog.past, undoLog.future);
   const redo = () => travel(undoLog.future, undoLog.past);
   function syncUndo() { $('undo').disabled = !undoLog.past.length; $('redo').disabled = !undoLog.future.length; }
-  const commit = () => { store('lt.current', label); remember(); redraw(); syncBatch(); };
+  const commit = () => { syncQueueItem(); saveCurrent(); remember(); redraw(); syncBatch(); };
 
   // ---------- parts bar ----------
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -755,13 +805,15 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
   document.querySelectorAll('[data-align]').forEach((b) => b.addEventListener('click', () => { label.align = b.dataset.align; syncLabelUI(); commit(); }));
   $('dates').addEventListener('change', (e) => { label.dates = e.target.value; renderChips(); commit(); });
-  $('counter').addEventListener('input', (e) => { const v = parseInt(e.target.value, 10); label.counter = Number.isFinite(v) ? v : 1; commit(); });
+  $('counter').addEventListener('input', (e) => { const v = parseInt(e.target.value, 10); setCounter(Number.isFinite(v) ? v : 1); commit(); });
   for (const k of ['gap', 'pad', 'fixed', 'threshold']) $(k).addEventListener('input', (e) => {
     const v = parseFloat(e.target.value); label[k] = Number.isFinite(v) ? v : labelDefaults[k]; $('thresholdV').textContent = `${label.threshold}%`; if (k === 'fixed') syncLabelUI(); commit();
   });
   for (const k of ['invert', 'frame']) $(k).addEventListener('change', (e) => { label[k] = e.target.checked; commit(); });
 
+  // Opens one label. A queue that was open closes; undo brings it back.
   function setLabel(l, msg) {
+    if (queue) { queue = null; $('copies').value = 1; msg ||= 'The queue is closed. Undo brings it back.'; }
     label = l; selectedId = label.parts[0]?.id ?? null;
     undoLog.at = 0; // a whole new label is always its own undo step
     syncLabelUI(); renderEditor(); commit();
@@ -845,9 +897,9 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if (Array.isArray(o.batch)) l.batch = o.batch.map(String).join('\n');
     else if (typeof o.batch === 'string') l.batch = o.batch;
     if ('number' in o) l.counter = num(o.number, 0, 999999, 1) | 0;
-    if ('copies' in o) $('copies').value = num(o.copies, 1, 20, 1) | 0;
     return l;
   }
+  const copiesOption = (o) => num(o.copies, 1, 20, 1) | 0;
   // fade direction: degrees (0 = up, 90 = right) or a compass point such as "e" or "nw"
   function parseDir(v) {
     const named = { n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315 }[String(v).toLowerCase()];
@@ -921,7 +973,33 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return l;
   }
 
-  async function linkForLabel() {
+  // A set of labels: { labels: [ {parts, …}, … ], …shared options }. Whole-label options next to
+  // `labels` apply to every label, and text options (font and so on) to every text part, unless
+  // the label or the part sets its own.
+  const TEXT_STYLE = ['font', 'bold', 'italic', 'size', 'spacing', 'effect', 'dir', 'rotate', 'valign'];
+  async function queueFromJSON(j) {
+    const { labels, parts: _parts, ...shared } = j;
+    if (!labels.length) throw new Error('its list of labels is empty');
+    const items = [];
+    let next = labelOptions(shared).counter ?? labelDefaults.counter;
+    for (const [i, own] of labels.entries()) {
+      try {
+        if (!own || typeof own !== 'object') throw new Error('not a label');
+        const o = { ...shared, ...own };
+        const style = Object.fromEntries(TEXT_STYLE.filter((k) => k in o).map((k) => [k, o[k]]));
+        const parts = (Array.isArray(own.parts) ? own.parts : []).map((p) => (typeof p?.text === 'string' ? { ...style, ...p } : p));
+        const l = await labelFromJSON({ ...o, parts });
+        if (!l.parts.length) l.parts.push(textPart());
+        // {n} counts on through the queue; a label's own number restarts the count from there
+        if ('number' in own) next = l.counter;
+        l.counter = next++;
+        items.push({ label: l, copies: copiesOption(o) });
+      } catch (err) { throw new Error(`label ${i + 1}: ${err.message}`); }
+    }
+    return items;
+  }
+
+  function labelToJSON(label, copies) {
     const j = { parts: label.parts.map((p) => (p.type === 'code' ? { [p.kind === 'bar' ? 'barcode' : 'qr']: p.data, ...(p.invert && { invert: true }) } : p.type === 'text'
       ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.rotate && { rotate: p.rotate }), ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
       : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
@@ -929,10 +1007,23 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if (label.frame) j.border = true;
     if (label.dates !== labelDefaults.dates) j.dates = label.dates;
     if (label.counter !== labelDefaults.counter) j.number = label.counter;
-    if (batchLines().length) j.batch = batchLines();
+    if (batchLines(label).length) j.batch = batchLines(label);
     if (label.threshold !== labelDefaults.threshold) j.darkness = label.threshold;
-    const copies = parseInt($('copies').value, 10) || 1;
     if (copies > 1) j.copies = copies;
+    return j;
+  }
+  function queueToJSON() {
+    let next = labelDefaults.counter;
+    return { labels: queue.map((q, i) => {
+      const l = JSON.parse(q.json), j = labelToJSON(l, metaAt(i).copies);
+      delete j.number;
+      if (l.counter !== next) j.number = l.counter; // only where the count doesn't just carry on
+      next = l.counter + 1;
+      return j;
+    }) };
+  }
+  async function linkForLabel() {
+    const j = queue ? queueToJSON() : labelToJSON(label, parseInt($('copies').value, 10) || 1);
     return `${location.origin}${location.pathname}#labelz=${bytesToB64url(await gzip(JSON.stringify(j)))}`;
   }
 
@@ -950,13 +1041,22 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if (!isJSON && !FLAT.some((k) => k in q)) return;
     history.replaceState(null, '', location.pathname + location.search);
     try {
-      let l;
+      let l, o = q;
       if (isJSON) {
-        const text = 'labelz' in q ? await gunzip(q.labelz) : 'label64' in q ? fromB64url(q.label64) : q.label;
-        l = await labelFromJSON(JSON.parse(text));
+        o = JSON.parse('labelz' in q ? await gunzip(q.labelz) : 'label64' in q ? fromB64url(q.label64) : q.label);
+        if (Array.isArray(o?.labels)) {
+          const items = await queueFromJSON(o);
+          await running; // don't swap labels under a print run
+          openQueue(items);
+          status(`${items.length} label${items.length === 1 ? '' : 's'} loaded from link. Check the previews, then press Print all.`);
+          return;
+        }
+        l = await labelFromJSON(o);
       } else l = await labelFromFlat(q);
       if (!l.parts.length) l.parts.push(textPart());
+      await running;
       setLabel(l, 'Label loaded from link. Check the preview, then press Print.');
+      if ('copies' in o) $('copies').value = copiesOption(o);
     } catch (err) {
       status(`Couldn’t load the label from the link: ${err.message}`, true);
     }
@@ -965,7 +1065,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   $('copyLink').addEventListener('click', async () => {
     let link = '';
-    try { link = await linkForLabel(); await navigator.clipboard.writeText(link); status('Link copied. Opening it loads this exact label.'); }
+    try { link = await linkForLabel(); await navigator.clipboard.writeText(link); status(queue ? `Link copied. Opening it loads all ${queue.length} labels.` : 'Link copied. Opening it loads this exact label.'); }
     catch { status(link ? `Couldn’t copy automatically. Here’s the link: ${link}` : 'Couldn’t make a link for this label.', !link); }
   });
 
@@ -974,7 +1074,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   $('shareLink').addEventListener('click', async () => {
     try {
       const link = await linkForLabel();
-      await navigator.share({ title: label.parts.map(partName).join(' · ') || 'Label', url: link });
+      await navigator.share({ title: queue ? `${queue.length} labels` : label.parts.map(partName).join(' · ') || 'Label', url: link });
     } catch (err) { if (err.name !== 'AbortError') status(`Couldn’t share: ${err.message}`, true); }
   });
 
@@ -1007,6 +1107,116 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     if (!parts.length) return;
     setLabel({ ...labelDefaults, parts }, 'Made a label from what you shared. Check the preview, then press Print.');
   }
+
+  // ---------- queue panel ----------
+  const usesNumber = (l) => l.parts.some((p) => p.type === 'text' && /\{n\}/i.test(p.text || ''));
+  // Work something out with another label in place of the one being edited.
+  function withLabel(l, f) {
+    const was = { label, layout, printNumber, printLine };
+    label = l; printNumber = printLine = null;
+    try { return f(); } finally { ({ label, layout, printNumber, printLine } = was); }
+  }
+  // what to call a label in messages: its words, or its other parts if it has none
+  function labelName(l) {
+    return withLabel(l, () => {
+      const words = l.parts.filter((p) => p.type === 'text' && fillTokens(p.text).trim());
+      return (words.length ? words : l.parts).map(partName).join(' ');
+    });
+  }
+  const unprinted = () => queue.map((_, i) => i).filter((i) => !metaAt(i).printed);
+
+  function openQueue(items) {
+    setQueue(items, 0);
+    undoLog.at = 0; // like a new label, one undo step
+    showQueueItem(); commit();
+    undoLog.at = 0;
+    $('queueList').scrollTop = 0;
+  }
+  // put the current queue item in the editor
+  function showQueueItem() {
+    selectedId = label.parts[0]?.id ?? null;
+    $('copies').value = metaAt(queueIndex).copies;
+    wrap.scrollLeft = 0;
+    syncLabelUI(); renderEditor(); redraw();
+  }
+  function goTo(i) {
+    if (!queue[i]) return;
+    queueIndex = i; label = JSON.parse(queue[i].json);
+    undoLog.now = snapshot(); undoLog.at = 0; // moving about isn't an undo step
+    showQueueItem(); saveCurrent();
+    renderQueue();
+    // keep it in view in the list, without moving the page
+    const list = $('queueList'), row = list.children[i];
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+  }
+  // Labels after this one that carry on its count keep doing so when its number changes.
+  function setCounter(v) {
+    let expected = label.counter + 1;
+    const by = v - label.counter;
+    label.counter = v;
+    if (!queue || !by) return;
+    const q = queue.slice();
+    for (let i = queueIndex + 1; i < q.length; i++) {
+      const l = JSON.parse(q[i].json);
+      if (l.counter !== expected) break;
+      expected++; l.counter += by; q[i] = { ...q[i], json: JSON.stringify(l) };
+    }
+    queue = q;
+  }
+  function markPrinted(uid) {
+    queueMeta.get(uid).printed = true;
+    // once the whole queue is printed, its numbers move on, ready for the next set
+    if (queue?.some((q) => q.uid === uid) && !unprinted().length) {
+      const all = queue.map((q) => JSON.parse(q.json));
+      if (all.some(usesNumber)) {
+        queue = queue.map((q, i) => ({ ...q, json: JSON.stringify({ ...all[i], counter: all[i].counter + all.length }) }));
+        label.counter += all.length;
+        syncLabelUI(); commit();
+      }
+    }
+    saveCurrent(); renderQueue();
+  }
+
+  const paintedAs = new WeakMap(); // canvas -> what it shows
+  function renderQueue() {
+    $('queueBox').hidden = !queue;
+    $('print').textContent = queue ? 'Print this one' : 'Print';
+    if (!queue) return;
+    const n = queue.length, left = unprinted().length, list = $('queueList');
+    $('queueCount').textContent = `Label ${queueIndex + 1} of ${n}${left < n ? ` · ${n - left} printed` : ''}`;
+    $('printAll').textContent = left && left < n ? `Print the other ${left}` : `Print all ${n}`;
+    $('queueReset').hidden = !left || left === n;
+    $('queuePrev').disabled = queueIndex === 0;
+    $('queueNext').disabled = queueIndex === n - 1;
+    while (list.children.length > n) list.lastChild.remove();
+    while (list.children.length < n) {
+      const li = document.createElement('li');
+      li.innerHTML = `<button data-item="${list.children.length}"><span class="num">${list.children.length + 1}</span><canvas aria-hidden="true"></canvas><span class="done" aria-hidden="true">✓</span></button>`;
+      list.append(li);
+    }
+    const look = `${assets} ${XR} ${today().toDateString()}`;
+    queue.forEach((q, i) => {
+      const b = list.children[i].firstChild, c = b.querySelector('canvas'), { printed } = metaAt(i);
+      b.setAttribute('aria-current', String(i === queueIndex));
+      b.classList.toggle('printed', printed);
+      const was = paintedAs.get(c);
+      if (was?.json !== q.json || was.look !== look) {
+        const l = JSON.parse(q.json), bm = withLabel(l, renderBitmap);
+        paint(c, bm, 1, 1);
+        c.style.width = `${bm.width / XR}px`;
+        c.dataset.name = labelName(l);
+        paintedAs.set(c, { json: q.json, look });
+      }
+      b.setAttribute('aria-label', `Label ${i + 1}: ${c.dataset.name}${printed ? ', printed' : ''}`);
+    });
+  }
+  $('queueList').addEventListener('click', (e) => { const b = e.target.closest('[data-item]'); if (b) goTo(+b.dataset.item); });
+  $('queuePrev').addEventListener('click', () => goTo(queueIndex - 1));
+  $('queueNext').addEventListener('click', () => goTo(queueIndex + 1));
+  $('queueReset').addEventListener('click', () => { queue.forEach((_, i) => { metaAt(i).printed = false; }); goTo(0); status('Starting the queue again from label 1.'); });
+  $('queueClose').addEventListener('click', () => { queue = null; undoLog.at = 0; commit(); undoLog.at = 0; status('Kept this label and closed the queue. Undo brings it back.'); });
+  $('copies').addEventListener('input', () => { if (queue) { metaAt(queueIndex).copies = copiesNow(); saveCurrent(); } });
 
   // ---------- saved labels ----------
   function renderSaved() {
@@ -1124,6 +1334,14 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     }
   }
 
+  const PRINTED = [0, 1, 3]; // replies that mean the label came out
+  const copiesNow = () => Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
+  // While something prints, the print buttons are off; during a run of several labels so is editing.
+  function setPrinting(on, wholePage) {
+    for (const id of ['print', 'printBatch', 'printAll']) $(id).disabled = on;
+    if (wholePage) for (const el of [document.querySelector('main'), document.querySelector('.parts'), document.querySelector('.meta'), $('preview'), $('newLabel'), $('queueBox')]) el.inert = on;
+  }
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function write(data) {
     if (tx.writeValueWithoutResponse) await tx.writeValueWithoutResponse(data);
@@ -1153,46 +1371,92 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return code;
   }
 
+  // Pictures and fonts load in the background; wait for a label's before printing it.
+  async function labelReady(l) {
+    await Promise.all(l.parts.map((p) => {
+      if (p.type === 'text') return Promise.race([document.fonts.load(fontString(p, 40), p.text || ' '), sleep(3000)]).catch(() => {});
+      if (p.type !== 'image' || getImage(p.src)) return null;
+      const im = images.get(p.src);
+      return im && !im.complete ? new Promise((r) => { im.addEventListener('load', r); im.addEventListener('error', r); }) : null;
+    }));
+  }
+
+  // Print several labels over one connection, stopping at the first problem. Each job is
+  // { name, copies, show() to make it the label, done() once it's printed }. `before` is how many
+  // of the `total` were already printed, for a queue that carries on part way.
+  let running = null; // a promise while a run is going
+  function printRun(jobs, { total = jobs.length, before = 0, moveOn = () => {}, restore }) {
+    const run = async () => {
+      setPrinting(true, true);
+      let code = null, done = 0;
+      try {
+        for (const job of jobs) {
+          await job.show();
+          cache.clear(); draw();
+          status(`Printing ${job.at} of ${total}: ${job.name}`);
+          code = await printOne(lastBitmap, job.copies);
+          if (code !== null && !PRINTED.includes(code)) break;
+          done++; job.done?.();
+        }
+        moveOn(done);
+        if (code === null) status('Sent, but the printer didn’t confirm. Check the labels, and the Bluetooth log under Printer.');
+        else if (done === jobs.length) status(`Printed ${done} label${done === 1 ? '' : 's'}.`);
+        else status(`Stopped after ${before + done} of ${total}: ${STATUS_TEXT[code] || `code ${code}`}.`, true);
+      } catch (err) {
+        status(`Print failed: ${err.message}`, true); log(`Error: ${err.message}`);
+      } finally {
+        running = null;
+        restore(); setPrinting(false, true);
+      }
+    };
+    running = run();
+    return running;
+  }
+
   // Batch: one label per list line. {line} in a text part takes each line; without it the
   // first text part's whole text is replaced. {n} counts on across the batch.
   async function printBatch() {
     const lines = batchLines();
     if (!lines.length) { status('Add some lines to the list first.', true); return; }
     if (!tx && !(await connect())) return;
-    const copies = Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
+    const copies = copiesNow();
     const swap = !usesLine() && label.parts.find((p) => p.type === 'text');
     const original = swap ? swap.text : null;
-    $('print').disabled = $('printBatch').disabled = true;
-    let code = null, done = 0;
-    try {
-      for (const [i, line] of lines.entries()) {
-        printLine = line; printNumber = label.counter + i;
-        if (swap) swap.text = line;
-        cache.clear(); draw();
-        status(`Printing ${i + 1} of ${lines.length}: ${line}`);
-        code = await printOne(lastBitmap, copies);
-        if (code !== null && ![0, 1, 3].includes(code)) break;
-        done++;
-      }
-      if (label.parts.some((p) => p.type === 'text' && /\{n\}/i.test(p.text || ''))) label.counter += done;
-      if (code === null) status('Sent, but the printer didn’t confirm. Check the labels, and the Bluetooth log under Printer.');
-      else if (done === lines.length) status(`Printed ${done} label${done === 1 ? '' : 's'}.`);
-      else status(`Stopped after ${done} of ${lines.length}: ${STATUS_TEXT[code] || `code ${code}`}.`, true);
-    } catch (err) {
-      status(`Print failed: ${err.message}`, true); log(`Error: ${err.message}`);
-    } finally {
-      if (swap) swap.text = original;
-      printLine = printNumber = null; cache.clear(); syncLabelUI(); renderEditor(); commit();
-      $('print').disabled = $('printBatch').disabled = false;
-    }
+    await printRun(lines.map((line, i) => ({
+      name: line, copies, at: i + 1,
+      show() { printLine = line; printNumber = label.counter + i; if (swap) swap.text = line; },
+    })), {
+      moveOn(done) { if (usesNumber(label)) setCounter(label.counter + done); },
+      restore() {
+        if (swap) swap.text = original;
+        printLine = printNumber = null; cache.clear(); syncLabelUI(); renderEditor(); commit();
+      },
+    });
+  }
+
+  // Queue: every label not printed yet, or all of them again once they all are.
+  async function printQueue() {
+    if (!tx && !(await connect())) return;
+    if (!unprinted().length) queue.forEach((_, i) => { metaAt(i).printed = false; });
+    const todo = unprinted(), total = queue.length;
+    await printRun(todo.map((i) => ({
+      name: labelName(JSON.parse(queue[i].json)), copies: metaAt(i).copies, at: i + 1,
+      async show() { goTo(i); await labelReady(label); },
+      done() { markPrinted(queue[i].uid); },
+    })), {
+      total, before: total - todo.length,
+      restore() { cache.clear(); if (!unprinted().length) goTo(0); else { saveCurrent(); redraw(); } },
+    });
   }
 
   async function print() {
     if (!tx && !(await connect())) return;
-    const copies = Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
-    // with {n} in the label each copy is its own job, numbered from the Number start
-    const numbered = label.parts.some((p) => p.type === 'text' && /\{n\}/i.test(p.text || ''));
-    $('print').disabled = true;
+    const copies = copiesNow();
+    // with {n} in the label each copy is its own job, numbered from the Number start. In a queue
+    // the numbers belong to the labels, so copies of one share its number.
+    const uid = queue?.[queueIndex].uid;
+    const numbered = !queue && usesNumber(label);
+    setPrinting(true);
     try {
       let code = null;
       if (numbered) {
@@ -1200,24 +1464,26 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
           printNumber = label.counter + i; cache.clear(); draw();
           status(`Printing ${i + 1} of ${copies}…`);
           code = await printOne(lastBitmap, 1);
-          if (code !== null && ![0, 1, 3].includes(code)) break;
+          if (code !== null && !PRINTED.includes(code)) break;
         }
         printNumber = null; label.counter += copies; syncLabelUI(); cache.clear(); commit();
       } else {
         draw(); // dates are worked out now, at print time
         status('Printing…');
         code = await printOne(lastBitmap, copies);
+        if (uid && (code === null || PRINTED.includes(code))) markPrinted(uid);
       }
       if (code === null) status('Sent, but the printer didn’t confirm. Check the label, and the Bluetooth log under Printer.');
-      else status(`${STATUS_TEXT[code] || `Printer replied with code ${code}`}.`, ![0, 1, 3].includes(code));
+      else status(`${STATUS_TEXT[code] || `Printer replied with code ${code}`}.`, !PRINTED.includes(code));
     } catch (err) {
       status(`Print failed: ${err.message}`, true); log(`Error: ${err.message}`);
-    } finally { printNumber = null; $('print').disabled = false; }
+    } finally { printNumber = null; setPrinting(false); }
   }
 
   $('connect').addEventListener('click', () => { if (device?.gatt?.connected) { device.gatt.disconnect(); } else connect(); });
   $('print').addEventListener('click', print);
   $('printBatch').addEventListener('click', printBatch);
+  $('printAll').addEventListener('click', printQueue);
   $('batch').addEventListener('input', (e) => { label.batch = e.target.value; syncBatch(); renderChips(); commit(); });
   function syncBatch() {
     const n = batchLines().length;
@@ -1296,11 +1562,12 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('about').hidden = !open;
     $('infoBtn').setAttribute('aria-expanded', String(open));
   });
+  if (queue) $('copies').value = metaAt(queueIndex).copies;
   syncLabelUI(); renderEditor(); renderSaved(); checkSupport();
   setTape(tape);
   draw();
   remember(); // the label you had open is the first undo step, so a link or a share can be undone
   importFromHash();
   importShared();
-  document.fonts.ready.then(redraw, redraw);
+  document.fonts.ready.then(assetLoaded, assetLoaded);
 }

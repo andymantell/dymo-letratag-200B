@@ -15,7 +15,7 @@ A label is a row of **parts**, text or pictures, in any number and order, plus s
 https://andymantell.github.io/dymo-letratag-200B/#labelz=H4sI…
 ```
 
-Opening a link replaces the current label. Nothing prints until you press **Print**.
+Opening a link replaces the current label. To load several different labels from one link, see [Printing a set of different labels](#printing-a-set-of-different-labels). Nothing prints until you press **Print**.
 
 ### Label JSON
 
@@ -124,3 +124,26 @@ A code part is `{"qr": "text or link"}` or `{"barcode": "text"}`, with optional 
 ## Printing a list
 
 `batch` is a list of lines, as an array (`["Cumin", "Paprika"]`) or newline-separated text. **Print the list** prints one label per line. Each line goes where `{line}` is, or replaces the first text part's text if no part uses `{line}`. `{n}` counts on across the list.
+
+## Printing a set of different labels
+
+`labels` is an array of whole labels, each with the same keys as a single label (`parts`, `border`, `copies` and so on). Use it when each label needs its own pictures or options. When only the text changes, `batch` is shorter.
+
+```json
+{
+  "border": true,
+  "font": "Oswald",
+  "labels": [
+    { "parts": [{ "svg": "<svg …/>" }, { "text": "DANGER: GRUMPY ELF INSIDE" }, { "svg": "<svg …/>" }] },
+    { "parts": [{ "svg": "<svg …/>" }, { "text": "ELF PARKING ONLY" }], "border": false },
+    { "parts": [{ "text": "Elf no. {n}" }], "copies": 2 }
+  ]
+}
+```
+
+- It works in all three link forms. The labels load as a queue, with a preview of each. **Print all** prints them in order over one Bluetooth connection, and a run that stops carries on from the first label not printed yet.
+- **Shared options.** Any whole-label option next to `labels` applies to every label that doesn't set its own. So do the text options `font`, `bold`, `italic`, `size`, `spacing`, `effect`, `dir`, `rotate` and `valign`, which apply to every text part that doesn't set its own. `invert` next to `labels` means the whole label, not each text part.
+- **`{n}`** goes up by one for each label in the queue, whether or not that label shows it. It starts at the shared `number` (default 1). A label with its own `number` restarts the count from there. Copies of one label share its number.
+- **Print all** ignores `batch`.
+- **Keep the link short.** Inside `labelz`, give pictures as plain `svg`. The whole link is compressed, so repeated shapes cost almost nothing, but `svgz` pictures are already compressed and can't shrink again.
+- If one label can't be read, nothing loads and the message says which one.

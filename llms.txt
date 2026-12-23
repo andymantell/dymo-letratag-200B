@@ -36,7 +36,30 @@ If you can't run code, use `#label=` followed by the JSON percent-encoded, for e
 - Text part: `{"text": "Hello\nworld"}`. Up to 3 lines, sized automatically to fill the tape height. Emoji work and print as black outlines. Options: `font` (Inter, Hanken Grotesk, Roboto Condensed, Oswald, Archivo Black, Silkscreen, Space Mono, Libre Baskerville, Pacifico, Caveat), `bold`, `italic`, `size` (40-100, % of height, default 100), `spacing` (letter spacing), `invert` (white on black for this part), `effect` (none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, and the gradient fills fade, halftone, lines and speckle (set their direction with `dir`), mirror, flip (upside down)), `valign` (top, middle, bottom; for size under 100), `rotate` (90 or 270: text turned to run across the tape, for tiny vertical words), `dir` (fade direction for gradient fills: n, ne, e, se, s, sw, w, nw or degrees).
 - Picture part: one of `svgz` (gzip + base64url SVG), `svg64` (base64url SVG), `svg` (raw SVG text) or `png` (base64url PNG). Options: `size` (40-100), `dither` (true for photos), `invert`, `effect` (same list as text), `valign`.
 - Code part: `{"qr": "https://…"}` (up to about 50 characters) or `{"barcode": "ABC-123"}` (Code 128, printable ASCII). Option: `invert`.
-- Whole label: `align` (left, center, right; only matters with `fixed`), `gap` (dots between parts), `pad` (dots at each end), `fixed` (fixed length in mm, 0 = fit), `invert` (whole label white on black; combines with each part's invert), `border`, `copies`.
+- Whole label: `align` (left, center, right; only matters with `fixed`), `gap` (mm between parts), `pad` (mm at each end), `fixed` (fixed length in mm, 0 = fit), `invert` (whole label white on black; combines with each part's invert), `border`, `copies`.
+
+## Several labels in one link
+
+- Labels that differ only in their text: one label plus `batch` (see below).
+- Labels that each need their own pictures or options: `labels`, an array of whole labels. Don't send one link per label.
+
+```python
+labels = {
+    "border": True, "font": "Oswald",  # shared: used by every label or text part that doesn't set its own
+    "labels": [
+        {"parts": [{"svg": warning}, {"text": "DANGER: GRUMPY ELF INSIDE"}, {"svg": grumpy}]},
+        {"parts": [{"svg": parking}, {"text": "ELF PARKING ONLY"}, {"svg": car}]},
+    ],
+}
+link = "https://andymantell.github.io/dymo-letratag-200B/#labelz=" + b64(gzip.compress(json.dumps(labels).encode()))
+```
+
+The person sees a queue of previews and presses Print all. `{n}` counts on through the queue.
+
+Two things matter for a big set:
+
+- Inside `labels`, give pictures as plain `svg`, not `svgz`. The whole link is compressed, so the result is much shorter.
+- The link can run to thousands of characters, and one wrong character breaks it. Don't retype a long link into your reply. Have code write it into a small HTML file or page as `<a href="…">Open in Label studio</a>` and give the person that.
 
 ## Dates and numbers
 

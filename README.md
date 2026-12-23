@@ -13,6 +13,7 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 - Whole-label options: spacing, end margins, fixed length, darkness, white on black, border
 - Saved labels, **Copy link** to share an exact label, and multiple copies
 - Offers an **Install** banner in Chrome ("Not now" is remembered). Installs to the home screen, works offline, and shows an **Update** button when a new version is deployed. Your label is kept across the update.
+- **Queues of different labels:** one link can hold a whole set, each with its own pictures. **Print all** prints them over one connection and carries on where it stopped if something goes wrong.
 - Opens labels from a link, so a Claude chat can design one and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md).
 - Tells AI agents how to build those links: [llms.txt](llms.txt) is served next to the app, linked from the page head with `rel="alternate"`, and summarised in a "For AI assistants" panel on the page.
 
@@ -54,6 +55,7 @@ They start a local server on port 4173 themselves. To use a Chrome you already h
 - `protocol.spec.js`: byte layout of the print job (header, columns, chunks).
 - `print.spec.js`: printing through a fake LetraTag that records every Bluetooth packet. It checks 240-byte chunks, the 30 printable rows, column doubling and fine detail, copies, and error replies.
 - `render.spec.js`: decodes the printed bitmap to check text height, every effect, vertical position, invert layers and emoji.
+- `queue.spec.js`: queues of different labels, from loading a link to carrying on after a printer error.
 - `editor.spec.js`, `drag.spec.js`, `links.spec.js`, `ui.spec.js`: the editor, dragging (mouse and touch), every link format with a Copy link round trip, and the page UI. The editor, drag and UI tests also run at phone size with touch.
 
 New features come with tests.
