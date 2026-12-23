@@ -61,13 +61,14 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   let queue = null;      // [{ uid, json }] or null for a single label
   let queueIndex = 0;
   let nextUid = 1;
-  const queueMeta = new Map(); // uid -> { copies, printed }
+  // moved: the queue finished, so this label's number has moved on past the one it printed with
+  const queueMeta = new Map(); // uid -> { copies, printed, moved }
   const metaAt = (i) => queueMeta.get(queue[i].uid);
-  // items: [{ label, copies, printed }]
+  // items: [{ label, copies, printed, moved }]
   function setQueue(items, index) {
-    queue = items.map(({ label: l, copies = 1, printed = false }) => {
+    queue = items.map(({ label: l, copies = 1, printed = false, moved = false }) => {
       const uid = nextUid++;
-      queueMeta.set(uid, { copies, printed });
+      queueMeta.set(uid, { copies, printed, moved });
       return { uid, json: JSON.stringify(l) };
     });
     queueIndex = Math.min(queue.length - 1, Math.max(0, index | 0));
@@ -82,7 +83,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     store('lt.current', label);
     try {
       if (!queue) localStorage.removeItem('lt.queue');
-      else localStorage.setItem('lt.queue', `{"index":${queueIndex},"items":[${queue.map((q, i) => `{"copies":${metaAt(i).copies},"printed":${metaAt(i).printed},"label":${q.json}}`).join(',')}]}`);
+      else localStorage.setItem('lt.queue', `{"index":${queueIndex},"items":[${queue.map((q, i) => `{"copies":${metaAt(i).copies},"printed":${metaAt(i).printed},"moved":${metaAt(i).moved},"label":${q.json}}`).join(',')}]}`);
     } catch {}
   }
   {
@@ -418,10 +419,15 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return { bits, width: W };
   }
 
-  function forPrinter({ bits, width }) {
-    const k = stretch(), W = width * k;
+  // Labels sent one after another come out joined up: the printer only feeds blank tape once it has
+  // nothing left to print. So anything with another label after it gets this much blank tape (mm)
+  // on its end. Remembered on this device, not part of the label.
+  const DEFAULT_TAPE_GAP = 5;
+  let tapeGap = (() => { const v = loadJSON('lt.tapeGap', DEFAULT_TAPE_GAP); return Number.isFinite(v) ? Math.min(40, Math.max(0, v)) : DEFAULT_TAPE_GAP; })();
+  function forPrinter({ bits, width }, gap = 0) {
+    const k = stretch(), printed = width * k, W = printed + Math.round(gap * DOTS_PER_MM * 2);
     const out = new Uint8Array(W * HEAD_ROWS);
-    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < W; x++) out[y * W + x] = bits[y * width + Math.floor(x / k)];
+    for (let y = 0; y < HEAD_ROWS; y++) for (let x = 0; x < printed; x++) out[y * W + x] = bits[y * width + Math.floor(x / k)];
     return { bits: out, width: W };
   }
 
@@ -506,7 +512,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     to.push(undoLog.now); undoLog.now = from.pop(); undoLog.at = 0;
     ({ queue, queueIndex } = undoLog.now);
     label = JSON.parse(undoLog.now.json);
-    if (queue) $('copies').value = metaAt(queueIndex).copies;
+    if (queue) { $('copies').value = metaAt(queueIndex).copies; forgetMoved(); }
     if (!label.parts.some((p) => p.id === selectedId)) selectedId = label.parts[0]?.id ?? null;
     syncLabelUI(); renderEditor(); saveCurrent(); redraw(); syncUndo();
   }
@@ -1156,6 +1162,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const by = v - label.counter;
     label.counter = v;
     if (!queue || !by) return;
+    forgetMoved();
     const q = queue.slice();
     for (let i = queueIndex + 1; i < q.length; i++) {
       const l = JSON.parse(q[i].json);
@@ -1164,15 +1171,20 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     }
     queue = q;
   }
+  const forgetMoved = () => queue.forEach((_, i) => { metaAt(i).moved = false; });
+  // Move every label's number by the same amount.
+  function shiftNumbers(by) {
+    queue = queue.map((q) => { const l = JSON.parse(q.json); return { ...q, json: JSON.stringify({ ...l, counter: l.counter + by }) }; });
+    label.counter += by;
+    syncLabelUI(); commit();
+  }
   function markPrinted(uid) {
     queueMeta.get(uid).printed = true;
     // once the whole queue is printed, its numbers move on, ready for the next set
     if (queue?.some((q) => q.uid === uid) && !unprinted().length) {
-      const all = queue.map((q) => JSON.parse(q.json));
-      if (all.some(usesNumber)) {
-        queue = queue.map((q, i) => ({ ...q, json: JSON.stringify({ ...all[i], counter: all[i].counter + all.length }) }));
-        label.counter += all.length;
-        syncLabelUI(); commit();
+      if (!metaAt(0).moved && queue.some((q) => usesNumber(JSON.parse(q.json)))) {
+        shiftNumbers(queue.length);
+        queue.forEach((_, i) => { metaAt(i).moved = true; });
       }
     }
     saveCurrent(); renderQueue();
@@ -1187,6 +1199,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('queueCount').textContent = `Label ${queueIndex + 1} of ${n}${left < n ? ` · ${n - left} printed` : ''}`;
     $('printAll').textContent = left && left < n ? `Print the other ${left}` : `Print all ${n}`;
     $('queueReset').hidden = !left || left === n;
+    $('printFrom').hidden = queueIndex === 0;
+    $('printFrom').textContent = `Print from label ${queueIndex + 1} on`;
     $('queuePrev').disabled = queueIndex === 0;
     $('queueNext').disabled = queueIndex === n - 1;
     while (list.children.length > n) list.lastChild.remove();
@@ -1336,9 +1350,22 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
 
   const PRINTED = [0, 1, 3]; // replies that mean the label came out
   const copiesNow = () => Math.min(20, Math.max(1, parseInt($('copies').value, 10) || 1));
+  // Keep the screen on while printing: a phone that goes to sleep pauses the run part way. The browser
+  // drops the lock whenever the page is hidden, so ask again when it's back.
+  let printing = false, awake = null;
+  async function keepAwake() {
+    if (!navigator.wakeLock) return;
+    try {
+      if (printing && document.visibilityState === 'visible' && (!awake || awake.released)) awake = await navigator.wakeLock.request('screen');
+      if (!printing && awake) { const lock = awake; awake = null; await lock.release(); }
+    } catch (err) { log(`Couldn’t keep the screen on: ${err.message}`); }
+  }
+  document.addEventListener('visibilitychange', keepAwake);
+
   // While something prints, the print buttons are off; during a run of several labels so is editing.
   function setPrinting(on, wholePage) {
-    for (const id of ['print', 'printBatch', 'printAll']) $(id).disabled = on;
+    printing = on; keepAwake();
+    for (const id of ['print', 'printBatch', 'printAll', 'printFrom']) $(id).disabled = on;
     if (wholePage) for (const el of [document.querySelector('main'), document.querySelector('.parts'), document.querySelector('.meta'), $('preview'), $('newLabel'), $('queueBox')]) el.inert = on;
   }
 
@@ -1361,8 +1388,9 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   }
 
   // Send one job and wait for the printer's reply code (null if it never answers).
-  async function printOne(bitmap, copies) {
-    const job = forPrinter(bitmap);
+  // `more` is true when another label follows straight on.
+  async function printOne(bitmap, copies, more = false) {
+    const job = forPrinter(bitmap, more || copies > 1 ? tapeGap : 0);
     const body = buildBody(job.bits, job.width, { copies });
     const reply = new Promise((r) => { waiter = r; setTimeout(() => { if (waiter === r) { waiter = null; r(null); } }, 20000); });
     await sendJob(body);
@@ -1390,11 +1418,11 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       setPrinting(true, true);
       let code = null, done = 0;
       try {
-        for (const job of jobs) {
+        for (const [i, job] of jobs.entries()) {
           await job.show();
           cache.clear(); draw();
           status(`Printing ${job.at} of ${total}: ${job.name}`);
-          code = await printOne(lastBitmap, job.copies);
+          code = await printOne(lastBitmap, job.copies, i < jobs.length - 1);
           if (code !== null && !PRINTED.includes(code)) break;
           done++; job.done?.();
         }
@@ -1434,17 +1462,23 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     });
   }
 
-  // Queue: every label not printed yet, or all of them again once they all are.
-  async function printQueue() {
+  // Queue: every label not printed yet, or all of them again once they all are. With `from`, that
+  // label and all after it, printed or not: the printer says "printed" even with no tape left, so
+  // the marks can be wrong.
+  async function printQueue(from) {
     if (!tx && !(await connect())) return;
-    if (!unprinted().length) queue.forEach((_, i) => { metaAt(i).printed = false; });
-    const todo = unprinted(), total = queue.length;
+    const total = queue.length;
+    if (from !== undefined) {
+      if (metaAt(from).moved) { shiftNumbers(-total); forgetMoved(); } // print the numbers they had
+      for (let i = from; i < total; i++) metaAt(i).printed = false;
+    } else if (!unprinted().length) queue.forEach((_, i) => { Object.assign(metaAt(i), { printed: false, moved: false }); });
+    const todo = unprinted().filter((i) => i >= (from ?? 0));
     await printRun(todo.map((i) => ({
       name: labelName(JSON.parse(queue[i].json)), copies: metaAt(i).copies, at: i + 1,
       async show() { goTo(i); await labelReady(label); },
       done() { markPrinted(queue[i].uid); },
     })), {
-      total, before: total - todo.length,
+      total, before: from ?? total - todo.length,
       restore() { cache.clear(); if (!unprinted().length) goTo(0); else { saveCurrent(); redraw(); } },
     });
   }
@@ -1463,7 +1497,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
         for (let i = 0; i < copies; i++) {
           printNumber = label.counter + i; cache.clear(); draw();
           status(`Printing ${i + 1} of ${copies}…`);
-          code = await printOne(lastBitmap, 1);
+          code = await printOne(lastBitmap, 1, i < copies - 1);
           if (code !== null && !PRINTED.includes(code)) break;
         }
         printNumber = null; label.counter += copies; syncLabelUI(); cache.clear(); commit();
@@ -1483,7 +1517,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   $('connect').addEventListener('click', () => { if (device?.gatt?.connected) { device.gatt.disconnect(); } else connect(); });
   $('print').addEventListener('click', print);
   $('printBatch').addEventListener('click', printBatch);
-  $('printAll').addEventListener('click', printQueue);
+  $('printAll').addEventListener('click', () => printQueue());
+  $('printFrom').addEventListener('click', () => printQueue(queueIndex));
   $('batch').addEventListener('input', (e) => { label.batch = e.target.value; syncBatch(); renderChips(); commit(); });
   function syncBatch() {
     const n = batchLines().length;
@@ -1491,6 +1526,9 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     $('batchNote').textContent = usesLine() ? 'Each line goes where {line} is in your text.'
       : 'Each line replaces the first text part. Put {line} in a text part to use it somewhere else.';
   }
+
+  $('tapeGap').value = tapeGap;
+  $('tapeGap').addEventListener('input', (e) => { tapeGap = num(e.target.value, 0, 40, DEFAULT_TAPE_GAP); store('lt.tapeGap', tapeGap); });
 
   // ---------- fine detail ----------
   $('fine').checked = XR === 2;

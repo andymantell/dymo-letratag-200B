@@ -141,7 +141,7 @@ A code part is `{"qr": "text or link"}` or `{"barcode": "text"}`, with optional 
 }
 ```
 
-- It works in all three link forms. The labels load as a queue, with a preview of each. **Print all** prints them in order over one Bluetooth connection, and a run that stops carries on from the first label not printed yet.
+- It works in all three link forms. The labels load as a queue, with a preview of each. **Print all** prints them in order over one Bluetooth connection, and a run that stops carries on from the first label not printed yet. The printer doesn't report running out of tape, so in that case tap the first missing label and use **Print from label … on**.
 - **Shared options.** Any whole-label option next to `labels` applies to every label that doesn't set its own. So do the text options `font`, `bold`, `italic`, `size`, `spacing`, `effect`, `dir`, `rotate` and `valign`, which apply to every text part that doesn't set its own. `invert` next to `labels` means the whole label, not each text part.
 - **`{n}`** goes up by one for each label in the queue, whether or not that label shows it. It starts at the shared `number` (default 1). A label with its own `number` restarts the count from there. Copies of one label share its number.
 - **Print all** ignores `batch`.

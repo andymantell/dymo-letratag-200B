@@ -49,6 +49,7 @@ test('a labels link loads a queue, and Print all prints each label with its own 
 test('each label prints the same from the queue as it does on its own', async ({ page }) => {
   await fakePrinter(page);
   await open(page, pictures);
+  await page.fill('#tapeGap', '0'); // the blank tape between labels is tested in gaps.spec.js
   await printAll(page, 'Printed 3 labels.');
   const queued = (await printedJobs(page)).map(bits);
   for (const [i, label] of pictures.labels.entries()) {
@@ -227,4 +228,24 @@ test('says which label is wrong when a queue link is broken', async ({ page }) =
   await page.goto('about:blank');
   await page.goto('./#label=' + encodeURIComponent('{"labels":[]}'));
   await expect(status(page)).toContainText('its list of labels is empty');
+});
+
+test('printing can restart from any label, for when the tape ran out without the printer saying so', async ({ page }) => {
+  await fakePrinter(page);
+  await open(page, { number: 5, ...words('A{n}', 'B{n}', 'C{n}') });
+  await expect(page.locator('#printFrom')).toBeHidden();
+  await printAll(page, 'Printed 3 labels.');
+  await page.reload(); // the numbers they printed with are still known
+  await items(page).nth(1).click();
+  await expect(page.locator('#printFrom')).toHaveText('Print from label 2 on');
+  await page.click('#printFrom');
+  await expect(status(page)).toHaveText('Printed 2 labels.', { timeout: 20000 });
+  const jobs = await printedJobs(page);
+  expect(jobs.length).toBe(2);
+  await expect(page.locator('#counter')).toHaveValue('8'); // moved on once, not twice
+
+  // the second label came out as B6 again
+  await openLabel(page, { parts: [{ text: 'B6' }] });
+  const own = await printAndCapture(page);
+  expect(jobs[0].body.slice(-7 - 4 * jobs[0].width).slice(0, 4 * own.width)).toEqual(own.body.slice(-7 - 4 * own.width, -7));
 });
