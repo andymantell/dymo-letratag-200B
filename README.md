@@ -8,7 +8,7 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 
 - Build a label from any number of **text and picture parts**. Tap a part in the preview to edit it, drag it sideways to reorder, or use the part buttons.
 - Each text part has its own font (ten to choose from), bold, italic, size, letter spacing and white-on-black option, and is sized to fill the tape height.
-- Picture parts take uploads or drawings from links, with optional dithering for photos.
+- Picture parts take uploads or drawings from links, with optional dithering for photos. Links can also hold **pixel art**, which prints dot for dot.
 - A dot-for-dot preview of exactly what goes to the print head
 - Whole-label options: spacing, end margins, fixed length, darkness, white on black, border
 - Saved labels, **Copy link** to share an exact label, and multiple copies
@@ -56,6 +56,7 @@ They start a local server on port 4173 themselves. To use a Chrome you already h
 - `protocol.spec.js`: byte layout of the print job (header, columns, chunks).
 - `print.spec.js`: printing through a fake LetraTag that records every Bluetooth packet. It checks 240-byte chunks, the 30 printable rows, column doubling and fine detail, copies, and error replies.
 - `render.spec.js`: decodes the printed bitmap to check text height, every effect, vertical position, invert layers and emoji.
+- `pixels.spec.js`: pixel-art parts print dot for dot, including the example in the skill.
 - `queue.spec.js`: queues of different labels, from loading a link to carrying on after a printer error.
 - `editor.spec.js`, `drag.spec.js`, `links.spec.js`, `ui.spec.js`: the editor, dragging (mouse and touch), every link format with a Copy link round trip, and the page UI. The editor, drag and UI tests also run at phone size with touch.
 
