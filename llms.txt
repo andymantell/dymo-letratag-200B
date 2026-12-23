@@ -34,6 +34,7 @@ If you can't run code, use `#label=` followed by the JSON percent-encoded, for e
 ## JSON fields
 
 - Text part: `{"text": "Hello\nworld"}`. Up to 3 lines, sized automatically to fill the tape height. Emoji work and print as black outlines. Options: `font` (Inter, Hanken Grotesk, Roboto Condensed, Oswald, Archivo Black, Silkscreen, Space Mono, Libre Baskerville, Pacifico, Caveat), `bold`, `italic`, `size` (40-100, % of height, default 100), `spacing` (letter spacing), `invert` (white on black for this part), `effect` (none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, and the gradient fills fade, halftone, lines and speckle (set their direction with `dir`), mirror, flip (upside down)), `valign` (top, middle, bottom; for size under 100), `rotate` (90 or 270: text turned to run across the tape, for tiny vertical words), `dir` (fade direction for gradient fills: n, ne, e, se, s, sw, w, nw or degrees).
+- Pixel-art picture part: `{"pixels": ["..##..", ".####."]}`. One string per row, `#` black and `.` blank, up to 30 rows. Printed dot for dot. Best for faces, figures and small features. Same options as other pictures, except `dither`.
 - Picture part: one of `svgz` (gzip + base64url SVG), `svg64` (base64url SVG), `svg` (raw SVG text) or `png` (base64url PNG). Options: `size` (40-100), `dither` (true for photos), `invert`, `effect` (same list as text), `valign`.
 - Code part: `{"qr": "https://…"}` (up to about 50 characters) or `{"barcode": "ABC-123"}` (Code 128, printable ASCII). Option: `invert`.
 - Whole label: `align` (left, center, right; only matters with `fixed`), `gap` (mm between parts), `pad` (mm at each end), `fixed` (fixed length in mm, 0 = fit), `invert` (whole label white on black; combines with each part's invert), `border`, `copies`.
@@ -69,7 +70,26 @@ Text can contain `{date}` (today), `{date+3d}` / `{date+2w}` / `{date+6m}` / `{d
 
 - SVG with `viewBox="0 0 W 30"`. 1 unit = 1 printer dot. The printable height is 30 dots (about 4 mm); 8 units is about 1 mm of tape.
 - Black (#000) only on a transparent background: no greys, gradients or opacity. Strokes and details at least 2 units, or they vanish.
-- Bold, simple silhouettes work best. Put words in text parts, not in the SVG.
+- Use SVG only for bold, simple shapes. Put words in text parts, not in the SVG.
+
+### Detailed pictures: use pixel art
+
+Draw faces, figures, animals and anything with small features as a `pixels` part. In an SVG, a feature 1 to 3 dots across can vanish or turn into a blob when it becomes black or white dots. In `pixels`, every dot prints exactly where you put it.
+
+- **Start with the silhouette.** Block in the big shapes first and check they read as the subject with no detail inside. Then add the few features that identify it, and leave out the rest.
+- **Exaggerate.** Spend the 30 rows on what matters. For a character, a head and hat that fill the height read far better than a tiny full-length figure. Make eyes, ears and props bigger than life.
+- **Use white as a colour.** Give a face a white fill and a 1-dot black outline, with solid black features: 2 × 2 eyes, a 1-dot nose, a 1-dot smile. A solid black face loses every feature.
+- **Alternate black and white areas.** Solid black parts (ears, hats) only stand out against white. Where two black shapes meet or overlap, put a 1-dot white line between them. Where two white areas meet, use a black one.
+- **Leave gaps.** Keep 2 or 3 blank dots between separate objects, such as a wand and its spell, or they read as one shape. Inside one object a 1-dot gap is enough.
+- **Keep outlines an even 1 dot.** On curves and diagonals the dots should touch only at their corners. An extra dot that makes an L-shaped step (a "double") looks like a lump. Use one on purpose for a sharp corner, or make the whole line 2 dots thick if it should be bold, like a wand.
+- **Step slopes and curves evenly.** A straight slope repeats one run length (2, 2, 2, not 2, 1, 3). A curve's runs change gradually (5, 3, 2, 1, 1, 2, 3, 5). Uneven runs look jagged. There are no greys to smooth them with.
+- **Make every dot count.** Remove stray single dots that aren't an eye, a nose or a sparkle, because they look like dirt on a label. Mirror a front-facing face exactly.
+- **Go easy on dither.** Checkerboard or evenly spaced dots can suggest grey in an area of about 6 × 6 dots or more. Never use it on faces, outlines or small parts. Stripes or solid black usually read better.
+- **Don't scale pixel art.** Redraw it at the size you need. Shrinking drops dots, and so do `size` under 100 and the shadow, block, underline and frame effects on a full-height picture.
+
+### Check at real size first
+
+Before giving the link, look at the picture as it will print. For `pixels`, draw one square per character. For an SVG, render it exactly 30 px high on white and make everything darker than 50% grey black, the rest white. Scale it up about 8 times with nearest-neighbour, and look at it. If a feature vanishes or merges, redraw it rather than making it bigger. The [skill](https://github.com/andymantell/dymo-letratag-200B/blob/main/skills/letratag-label/SKILL.md) has Python for this and a worked example, an elf wizard.
 
 ## Reference
 

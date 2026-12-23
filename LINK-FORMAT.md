@@ -46,12 +46,12 @@ Opening a link replaces the current label. To load several different labels from
 | `rotate` | Text only: 90 turns the text to read top to bottom across the tape, 270 bottom to top | 0 |
 | `dir` | Gradient fade direction: a compass point (n, ne, e, se, s, sw, w, nw) or degrees (0 = up, 90 = right). The fill is darkest at the opposite end | e (90) |
 
-**Picture part.** Give exactly one of `svgz` (gzipped then base64url), `svg64` (base64url), `svg` (the SVG text) or `png` (base64url).
+**Picture part.** Give exactly one of `pixels` (pixel art, see [below](#pixel-art)), `svgz` (gzipped then base64url), `svg64` (base64url), `svg` (the SVG text) or `png` (base64url).
 
 | Key | Value | Default |
 |---|---|---|
 | `size` | Height as a percentage of the full height, 40 to 100 | 100 |
-| `dither` | true for photos | false |
+| `dither` | true for photos. Ignored for `pixels` | false |
 | `invert` | true for this part only in white on black | false |
 | `effect` | One of none, dotted, grey, stripes, diagonal, outline, shadow, block (3D), thinner, underline, frame, and the gradient fills fade, halftone, lines and speckle (set their direction with `dir`), mirror, flip (upside down) | none |
 | `valign` | Vertical position when `size` is under 100: top, middle or bottom | middle |
@@ -83,6 +83,22 @@ The print head has 32 dots, but only about 30 actually print. One dot is about 0
 - Keep everything inside the viewBox. Anything outside is cut off.
 - `<text>` works with system fonts (`sans-serif`, `serif`, `monospace`). Web fonts and external images don't load, because the SVG is drawn as an image. Text about 18 to 22 units tall reads well on one line, and about 12 to 13 units on two lines.
 - Scripts in the SVG never run.
+- Draw faces, figures and anything with features under about 3 dots as [pixel art](#pixel-art) instead. An SVG is drawn smoothly and then cut to black or white at mid-grey, so small features can vanish or merge.
+
+## Pixel art
+
+```json
+{ "parts": [{ "pixels": [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."] }, { "text": "Fragile" }] }
+```
+
+`pixels` has one string per row, top to bottom. `#` is a black dot and `.` (or a space) is a blank one.
+
+- It takes up to 30 rows and 2,400 dots across. Short rows are filled out with blanks on the right.
+- Each character prints as exactly one dot, whatever `darkness` is set to. Fewer than 30 rows are not stretched: they sit in the middle of the tape, or where `valign` puts them.
+- `size` is a percentage of the picture's own height. Under 100 the picture is scaled down, which loses dots. So do the shadow, block, underline and frame effects if the picture is too tall to leave them room (3, 3, 5 and 8 rows).
+- Other characters, or too many rows, stop the link loading, with a message saying what's wrong.
+
+Drawing tips, a way to check the result and a worked example are in the [skill](skills/letratag-label/SKILL.md).
 
 ## Example
 

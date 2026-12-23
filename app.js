@@ -271,10 +271,19 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     } catch (e) { return `⚠ ${e.message}`; }
   }
 
-  function renderImage(p, cut) {
+  // Pixel art (p.rows, one string per row): one dot per character, centred on the tape. It is never
+  // scaled up, and only scaled down for a size under 100% or an effect that needs the room.
+  function renderPixels(p, cut, room) {
+    const rows = p.rows, h = Math.min(Math.round(rows.length * (p.size / 100)), H - room);
+    if (h !== rows.length) return renderImage(p, cut, Math.max(1, h));
+    const w = rows[0].length * XR, top = Math.floor((H - h) / 2), bits = new Uint8Array(w * H);
+    rows.forEach((row, y) => { for (let x = 0; x < w; x++) if (row[Math.floor(x / XR)] === '#') bits[(y + top) * w + x] = 1; });
+    return { w, bits };
+  }
+
+  function renderImage(p, cut, h = Math.max(4, Math.round(H * (p.size / 100)))) {
     const im = getImage(p.src);
     if (!im) return { w: p.src ? 30 * XR : 0, bits: new Uint8Array(p.src ? 30 * XR * H : 0) };
-    const h = Math.max(4, Math.round(H * (p.size / 100)));
     const w = Math.max(1, Math.round((im.naturalWidth / im.naturalHeight) * h * XR));
     const y0 = Math.floor((H - h) / 2);
     const c = document.createElement('canvas'); c.width = w; c.height = H;
@@ -362,6 +371,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     let top = H, bottom = -1;
     for (let y = 0; y < H; y++) for (let x = 0; x < r.w; x++) if (r.bits[y * r.w + x]) { top = Math.min(top, y); bottom = y; break; }
     if (bottom < 0) return r;
+    margin = Math.min(margin, H - 1 - (bottom - top)); // never push full-height ink off the tape
     return shiftRows(r, v === 'top' ? margin - top : H - 1 - margin - bottom);
   }
   const findEffect = (id) => EFFECTS.find((e) => e.id === String(id || '').toLowerCase());
@@ -384,7 +394,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const fx = p.type === 'code' ? null : findEffect(p.effect);
     const room = p.type === 'code' ? 0 : (p.invert ? 4 : 0) + (fx?.shrink || 0);
     const q = room ? { ...p, size: p.size * (H - room) / H } : p;
-    let r = q.type === 'code' ? renderCode(p) : q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
+    let r = q.type === 'code' ? renderCode(p) : p.rows ? renderPixels(p, cut, fx?.shrink || 0) : q.type === 'image' ? renderImage(q, cut) : renderText(q, cut);
     if (fx?.f && r.w) r = fx.f(r, p);
     if (r.w && p.type !== 'code' && p.valign && p.valign !== 'middle') r = alignRows(r, p.valign, p.invert ? 2 : 0);
     if (p.invert && r.w) r = invertBox(r);
@@ -753,7 +763,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
           <button data-act="replace">Replace picture</button></div>
         <div class="grid">
           <div><label for="partSize">Size ${p.size}%</label><input id="partSize" type="range" min="40" max="100" value="${p.size}"></div>
-          <label class="check"><input type="checkbox" id="partDither" ${p.dither ? 'checked' : ''}> Dither (for photos)</label>
+          ${p.rows ? '' : `<label class="check"><input type="checkbox" id="partDither" ${p.dither ? 'checked' : ''}> Dither (for photos)</label>`}
           <label class="check"><input type="checkbox" id="partInvert" ${p.invert ? 'checked' : ''}> White on black</label>
         </div>
         <label style="margin-top:14px">Vertical position <span class="note">(when smaller than 100%)</span></label>
@@ -873,7 +883,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     const r = new FileReader();
     r.onload = () => rasterise(r.result).then((png) => {
       const p = selected();
-      if (mode === 'replace' && p?.type === 'image') { p.src = png; renderEditor(); commit(); }
+      if (mode === 'replace' && p?.type === 'image') { p.src = png; delete p.rows; renderEditor(); commit(); }
       else insertAfterSelected(imagePart({ src: png }));
     }, () => status('That picture could not be read.', true));
     r.readAsDataURL(f);
@@ -952,7 +962,28 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
     return null;
   }
 
-  // label JSON: { parts: [ {text, font, …} | {svg|svg64|svgz|png, size, dither} ], align, gap, pad, … }
+  // Pixel art from a link: up to 30 strings, # for a black dot and . (or a space) for a blank one.
+  // Short rows are filled out with blanks. The picture in `src` is for the editor and for scaling.
+  function pixelArt(v) {
+    if (!Array.isArray(v) || !v.length || !v.every((row) => typeof row === 'string')) throw new Error('pixels has to be a list of rows, each a string');
+    if (v.length > H) throw new Error(`pixels has ${v.length} rows, but only ${H} fit on the tape`);
+    const bad = v.join('').match(/[^#. ]/u);
+    if (bad) throw new Error(`pixels can only contain # and . (found “${bad[0]}”)`);
+    const w = Math.max(...v.map((row) => row.length));
+    if (!w) throw new Error('pixels is empty');
+    if (w > MAX_PIXEL_WIDTH) throw new Error(`pixels is ${w} dots wide, and the most is ${MAX_PIXEL_WIDTH}`);
+    const rows = v.map((row) => row.replace(/ /g, '.').padEnd(w, '.'));
+    const k = 4, c = document.createElement('canvas');
+    c.width = w * k; c.height = rows.length * k;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#000';
+    rows.forEach((row, y) => { for (let x = 0; x < w; x++) if (row[x] === '#') g.fillRect(x * k, y * k, k, k); });
+    return { rows, src: c.toDataURL('image/png') };
+  }
+  const MAX_PIXEL_WIDTH = 2400; // 300 mm, the longest fixed length
+
+  // label JSON: { parts: [ {text, font, …} | {pixels, size} | {svg|svg64|svgz|png, size, dither} ], align, gap, pad, … }
   // ---------- templates ----------
   // Written in the link JSON format, so they go through the same loader as links.
   const TEMPLATES = [
@@ -978,8 +1009,8 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
       if (p && typeof p.text === 'string') l.parts.push(textPart({ ...textOptions(p), text: p.text }));
       else if (p && (typeof p.qr === 'string' || typeof p.barcode === 'string')) l.parts.push(codePart({ kind: typeof p.qr === 'string' ? 'qr' : 'bar', data: p.qr ?? p.barcode, invert: flag(p.invert) }));
       else if (p) {
-        const src = await pictureFrom(p);
-        if (src) l.parts.push(imagePart({ src, size: num(p.size, 40, 100, 100), dither: flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none', dir: textOptions(p).dir ?? 90, valign: textOptions(p).valign || 'middle' }));
+        const pic = 'pixels' in p ? pixelArt(p.pixels) : { src: await pictureFrom(p) };
+        if (pic.src) l.parts.push(imagePart({ ...pic, size: num(p.size, 40, 100, 100), dither: !pic.rows && flag(p.dither), invert: flag(p.invert), effect: findEffect(p.effect)?.id || 'none', dir: textOptions(p).dir ?? 90, valign: textOptions(p).valign || 'middle' }));
       }
     }
     return l;
@@ -1025,7 +1056,7 @@ import { SERVICE, PRINT_REQUEST, PRINT_REPLY, HEAD_ROWS, CHUNK_SIZE, buildBody, 
   function labelToJSON(label, copies) {
     const j = { parts: label.parts.map((p) => (p.type === 'code' ? { [p.kind === 'bar' ? 'barcode' : 'qr']: p.data, ...(p.invert && { invert: true }) } : p.type === 'text'
       ? { text: p.text, font: p.font, bold: p.bold, italic: p.italic, size: p.size, spacing: p.spacing, ...(p.rotate && { rotate: p.rotate }), ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) }
-      : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither, ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
+      : { ...(p.rows ? { pixels: p.rows, size: p.size } : { png: p.src.split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), size: p.size, dither: p.dither }), ...(p.invert && { invert: true }), ...(p.effect && p.effect !== 'none' && { effect: p.effect }), ...(findEffect(p.effect)?.gradient && { dir: p.dir }), ...(p.valign && p.valign !== 'middle' && { valign: p.valign }) })) };
     for (const k of ['align', 'gap', 'pad', 'fixed', 'invert']) if (label[k] !== labelDefaults[k]) j[k] = label[k];
     if (label.frame) j.border = true;
     if (label.dates !== labelDefaults.dates) j.dates = label.dates;
