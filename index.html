@@ -47,9 +47,13 @@ button.icon[aria-expanded=true]{color:var(--acc)}
 @keyframes cut{from{transform:rotate(0) translateY(-2px)}to{transform:rotate(-1deg) translateY(0)}}
 .tapetitle span{background:radial-gradient(circle,#141414 58%,transparent 62%) 0 0/2px 2px;-webkit-background-clip:text;background-clip:text;color:transparent}
 .stage-in{max-width:1240px;margin:0 auto}
-.tape-wrap{overflow-x:auto;overflow-y:hidden;padding:16px 0 10px;scrollbar-width:thin;overscroll-behavior-x:contain}
-.tape{display:block;width:fit-content;background:#fbfbf7;padding:14px 0;border-radius:3px;box-shadow:0 10px 30px rgba(0,0,0,.45);position:relative}
-.tape canvas{display:block;height:96px;width:auto;image-rendering:pixelated;image-rendering:crisp-edges}
+.tape-wrap{overflow:hidden;padding:16px 0 10px;scrollbar-width:thin;overscroll-behavior-x:contain}
+.tape{display:block;width:fit-content;max-width:100%;background:#fbfbf7;padding:14px 0;border-radius:3px;box-shadow:0 10px 30px rgba(0,0,0,.45);position:relative}
+.tape canvas{display:block;max-width:100%;max-height:128px;width:auto;height:auto;image-rendering:pixelated;image-rendering:crisp-edges}
+/* "Scroll long labels": one size, wider than the screen if need be */
+.tape-wrap.scroll{overflow-x:auto}
+.tape-wrap.scroll .tape{max-width:none}
+.tape-wrap.scroll .tape canvas{max-width:none;height:96px}
 .meta{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;font-size:15px;color:#c9c9c4}
 .meta b{color:#fff;font-size:20px}
 /* tape colour: only changes the preview, to match the cassette in the printer */
@@ -74,7 +78,7 @@ main{max-width:1272px;margin:0 auto;padding:24px 16px 48px;display:grid;grid-tem
 /* large screens: the editor, the whole-label options and the rest sit side by side */
 @media(min-width:1280px){main{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);align-items:start}main>.side:first-child{display:contents}}
 /* the preview is exact but needn't be huge: cap its height on big screens and centre it */
-@media(min-width:700px){.tape{margin:0 auto}.tape canvas{height:128px}}
+@media(min-width:700px){.tape{margin:0 auto}.tape-wrap.scroll .tape canvas{height:128px}}
 /* wide screens: parts on the left, length and Print on the right, so the editor starts higher up */
 @media(min-width:1000px){.stage .stage-in{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:32px;align-items:start}.stage .parts,.stage .hint{grid-column:1}.stage .meta{grid-column:2;grid-row:1/3;flex-direction:column;align-items:flex-end;margin-top:6px}#status,#btwarn,#printerState{grid-column:1/-1}}
 section{background:var(--plane);border-radius:12px;padding:18px}
@@ -90,6 +94,7 @@ textarea{font-size:22px;line-height:1.3;resize:vertical;min-height:96px}
 input[type=range]{width:100%;accent-color:var(--ink);min-height:32px}
 .check{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink);font-size:16px;margin:0}
 .check input{width:22px;height:22px;accent-color:var(--ink)}
+.stage .check{color:#c9c9c4}.stage .check input{accent-color:#f5c400}
 .fonts{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
 .fonts button{height:52px;font-size:20px;font-weight:400;background:var(--bg);overflow:hidden;white-space:nowrap}
 .fonts button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-3px}
@@ -131,6 +136,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 .chip[aria-pressed=true]{border-color:var(--acc)}
 .hint{color:#a6a6a0;font-size:14px;margin:4px 0 10px}
 #preview{touch-action:none;cursor:grab}
+.scroll #preview{touch-action:pan-x pan-y}
 /* dragging parts must not start a text selection or the long-press menu */
 #preview,.chip{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .chip{touch-action:none;cursor:grab}
@@ -194,7 +200,7 @@ button.danger{color:var(--bad)}
 <p id="about" hidden>For the LetraTag 200B. Design a label, check every dot in the preview, print over Bluetooth.</p>
 <div class="tape-band">
   <div class="stage-in">
-    <div class="tape-wrap"><div class="tape" id="tape"><canvas id="preview" aria-label="Exact print preview. Tap a part to edit it, drag the selected part sideways to reorder, drag elsewhere to scroll a long label."></canvas></div></div>
+    <div class="tape-wrap"><div class="tape" id="tape"><canvas id="preview" aria-label="Exact print preview. Tap a part to edit it, drag it sideways to reorder, or swipe to scroll when Scroll long labels is ticked."></canvas></div></div>
   </div>
 </div>
 </div>
@@ -211,10 +217,11 @@ button.danger{color:var(--bad)}
       </span>
       <input type="file" id="img" accept="image/*" hidden>
     </div>
-    <p class="hint">Tap a part to edit it. Drag the selected part, on the label or in the row above, to move it. Drag anywhere else on a long label to scroll it.</p>
+    <p class="hint" id="hint">Tap a part to edit it. Drag a part, on the label or in the row above, to move it.</p>
     <div class="meta">
       <span>About <b id="len">0</b> mm long · <span id="dots">0</span> columns</span>
       <div class="tapes" id="tapes" role="radiogroup" aria-label="Tape colour"></div>
+      <label class="check"><input type="checkbox" id="scrollLabel"> Scroll long labels</label>
       <div class="printbar">
         <label for="copies" style="color:#c9c9c4;margin:0">Copies</label>
         <input id="copies" type="number" min="1" max="20" value="1" style="width:84px;background:#38383b;color:#fff;border-color:#4a4a4e">

@@ -42,14 +42,51 @@ test('dragging a chip reorders parts and a tap still selects', async ({ page }) 
 const long = { parts: [{ text: 'Go' }, { text: 'A long label that keeps going and going and going' }, { text: 'End' }] };
 const scrollLeft = (page) => page.$eval('.tape-wrap', (w) => w.scrollLeft);
 
-test('a long label scrolls sideways at full size instead of shrinking', async ({ page }) => {
+const metrics = (page) => page.$eval('.tape-wrap', (w) => {
+  const c = document.getElementById('preview'), b = c.getBoundingClientRect(), r = w.getBoundingClientRect();
+  return { sw: w.scrollWidth, cw: w.clientWidth, h: b.height, w: b.width, ratio: b.width / b.height / (c.width / c.height), x: r.x, y: r.y, ww: r.width, wh: r.height };
+});
+const swipeLeft = async (page) => {
+  const m = await metrics(page);
+  await drag(page, { x: m.x + m.ww * 0.9, y: m.y + m.wh / 2 }, { x: m.x + m.ww * 0.2, y: m.y + m.wh / 2 });
+};
+
+test('a long label is fitted to the screen, in proportion', async ({ page }) => {
   await openLabel(page, long);
-  const m = await page.$eval('.tape-wrap', (w) => ({ sw: w.scrollWidth, cw: w.clientWidth, h: document.getElementById('preview').getBoundingClientRect().height }));
+  await expect(page.locator('#scrollLabel')).not.toBeChecked();
+  const m = await metrics(page);
+  expect(m.sw).toBeLessThanOrEqual(m.cw);
+  expect(m.w).toBeGreaterThan(m.cw * 0.95);
+  expect(m.ratio).toBeCloseTo(1, 1);
+});
+
+test('ticking Scroll long labels shows them full size, and is remembered', async ({ page }) => {
+  await openLabel(page, long);
+  const fitted = await metrics(page);
+  await page.check('#scrollLabel');
+  const m = await metrics(page);
   expect(m.sw).toBeGreaterThan(m.cw);
   expect(m.h).toBeGreaterThanOrEqual(96);
-  // dragging away from the selected part scrolls the label, and changes nothing
-  const r = await page.$eval('.tape-wrap', (c) => { const b = c.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
-  await drag(page, { x: r.x + r.w * 0.9, y: r.y + r.h / 2 }, { x: r.x + r.w * 0.2, y: r.y + r.h / 2 });
+  expect(m.ratio).toBeCloseTo(1, 1);
+  await page.reload();
+  await expect(page.locator('#scrollLabel')).toBeChecked();
+  expect((await metrics(page)).h).toBe(m.h);
+  await page.uncheck('#scrollLabel');
+  expect((await metrics(page)).h).toBe(fitted.h);
+});
+
+test('swiping scrolls a long label even when it is one selected part', async ({ page }) => {
+  await openLabel(page, { parts: [long.parts[1]] });
+  await page.check('#scrollLabel');
+  expect(await selectedChip(page)).toBe(long.parts[1].text);
+  await swipeLeft(page);
+  await expect.poll(() => scrollLeft(page)).toBeGreaterThan(50);
+});
+
+test('swiping from any part scrolls, without moving or selecting parts', async ({ page }) => {
+  await openLabel(page, long);
+  await page.check('#scrollLabel');
+  await swipeLeft(page);
   await expect.poll(() => scrollLeft(page)).toBeGreaterThan(50);
   expect(await chipNames(page)).toEqual(['Go', long.parts[1].text, 'End']);
   expect(await selectedChip(page)).toBe('Go');
@@ -57,6 +94,7 @@ test('a long label scrolls sideways at full size instead of shrinking', async ({
 
 test('choosing a part off screen scrolls it into view, and a tap on the label selects', async ({ page }) => {
   await openLabel(page, long);
+  await page.check('#scrollLabel');
   expect(await scrollLeft(page)).toBe(0);
   await page.locator('#chips .chip').nth(2).click();
   await expect.poll(() => scrollLeft(page)).toBeGreaterThan(50);
