@@ -234,9 +234,11 @@ button.danger{color:var(--bad)}
     </div>
     <ol id="queueList"></ol>
     <div class="row">
+      <button id="printFrom" hidden>Print from here on</button>
       <button id="queueReset" hidden>Start again from label 1</button>
       <button id="queueClose">Close queue</button>
     </div>
+    <p class="hint" style="margin:10px 0 0">The printer can't tell the app that the tape has run out, so labels can be ticked without printing. Load new tape, tap the first missing label, then use “Print from label … on”.</p>
   </div>
 </div>
 
@@ -294,6 +296,9 @@ button.danger{color:var(--bad)}
 
     <section>
       <h2>Printer</h2>
+      <label for="tapeGap">Blank tape between labels (mm)</label>
+      <input id="tapeGap" type="number" min="0" max="40" step="1" value="5" style="max-width:120px">
+      <p class="note" style="margin:6px 0 10px">Room to cut when you print a queue, a list or several copies. A single label doesn't get any.</p>
       <label class="check"><input type="checkbox" id="fine"> Fine detail (experimental)</label>
       <p class="note" style="margin:0 0 10px">Uses the printer's full resolution along the tape, for smoother curves and small text. The label stays the same size.</p>
       <details style="margin-top:0">

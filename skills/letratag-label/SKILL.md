@@ -64,7 +64,7 @@ Inside `labels`, use plain `svg` for pictures, not `svgz`: the whole link is com
 
 A link for a big set can run to thousands of characters, and one wrong character breaks it. If it's longer than about 1,000 characters, don't type it into the reply. Have the code write a small HTML file containing `<a href="…">Open in Label studio</a>`, and give the user that file or page.
 
-The user presses **Print all**, and can carry on from where it stopped if the tape runs out.
+The user presses **Print all**. The app can't tell when the tape runs out. If it does, the user taps the first missing label and presses **Print from label … on**.
 
 ## If you can't run code
 

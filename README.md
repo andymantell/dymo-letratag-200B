@@ -14,6 +14,7 @@ A replacement for the official LetraTag app. It runs in the browser and prints o
 - Saved labels, **Copy link** to share an exact label, and multiple copies
 - Offers an **Install** banner in Chrome ("Not now" is remembered). Installs to the home screen, works offline, and shows an **Update** button when a new version is deployed. Your label is kept across the update.
 - **Queues of different labels:** one link can hold a whole set, each with its own pictures. **Print all** prints them over one connection and carries on where it stopped if something goes wrong.
+- Leaves a gap of blank tape between labels printed in one go (5 mm, set under Printer), and keeps the phone's screen on while printing.
 - Opens labels from a link, so a Claude chat can design one and hand it over. See [LINK-FORMAT.md](LINK-FORMAT.md) and the Claude skill in [skills/letratag-label](skills/letratag-label/SKILL.md).
 - Tells AI agents how to build those links: [llms.txt](llms.txt) is served next to the app, linked from the page head with `rel="alternate"`, and summarised in a "For AI assistants" panel on the page.
 
